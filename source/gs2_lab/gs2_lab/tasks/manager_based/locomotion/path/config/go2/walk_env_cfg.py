@@ -47,3 +47,17 @@ class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):
 
         self.observations.policy.enable_corruption = False
         self.commands.base_path.debug_vis = True
+
+
+class UnitreeGo2PathWalkEnvCfg_DEBUG(UnitreeGo2PathWalkEnvCfg):
+    """Debug configuration focused on command visualization."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+
+        self.scene.num_envs = 8
+        self.scene.env_spacing = 12.0
+
+        self.observations.policy.enable_corruption = False
+        self.commands.base_path.debug_vis = True
+        self.commands.base_path.debug_path_points = 201

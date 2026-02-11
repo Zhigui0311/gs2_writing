@@ -915,40 +915,68 @@ class WindowedPathCommand(CommandTerm):
 
 @configclass
 class WindowedPathCommandCfg(CommandTermCfg):
-    """Configuration for windowed path command."""
+    """Configuration for windowed path command.
+
+    This command generates a single Bezier path at reset and exposes a window of
+    future waypoints to the agent. It also supports adding vertical terrain
+    features (bumps and dips) along the path.
+    """
 
     class_type: type = WindowedPathCommand
 
     asset_name: str = MISSING
+    """Name of the asset to command."""
 
     num_waypoints: int = 12
+    """Number of future waypoints provided to the agent."""
     waypoint_spacing: float = 0.10
+    """Spacing between consecutive waypoints in meters."""
 
     # Minimum acceptable path length threshold used in resampling checks.
     path_length_m: float = 6.0
+    """Minimum required length of the generated Bezier path in meters.
+    Paths shorter than this will be re-sampled."""
 
     arc_lut_size: int = 33
+    """Size of the arc-length look-up table. Larger values increase precision but also memory."""
     projection_anchor_count: int = 17
+    """Number of anchor points used for the initial guess in curve projection."""
     projection_newton_iters: int = 2
+    """Number of Newton's method iterations for refining curve projection."""
     projection_eps: float = 1.0e-6
+    """Epsilon value for numerical stability in curve projection."""
     debug_path_points: int = 121
+    """Number of points to sample for debugging and visualizing the full path."""
 
     endpoint_radius_min_ratio: float = 0.85
+    """Minimum radial distance ratio for the path's endpoint relative to terrain bounds."""
     control_radius_min_ratio: float = 0.30
+    """Minimum radial distance ratio for the path's control point."""
     control_radius_max_ratio: float = 1.30
+    """Maximum radial distance ratio for the path's control point."""
     control_delta_theta_deg_range: tuple[float, float] = (70.0, 290.0)
+    """Range [min, max] for the angular difference (in degrees) between the endpoint and control point."""
     path_resample_retry_limit: int = 16
+    """Maximum number of attempts to re-sample a valid path if initial sampling fails."""
 
     num_bumps: int = 0
+    """Number of positive bump events to add along the path. Set to 0 for no bumps."""
     num_dips: int = 0
+    """Number of negative dip events to add along the path. Set to 0 for no dips."""
 
-    bump_amplitude_range: tuple[float, float] = (0.08, 0.20)
+    bump_amplitude_range: tuple[float, float] = (0.20, 0.30)
+    """Range [min, max] for the amplitude of bump events in meters."""
     dip_amplitude_range: tuple[float, float] = (0.05, 0.14)
-    event_length_u_range: tuple[float, float] = (0.15, 0.35)
+    """Range [min, max] for the amplitude of dip events in meters."""
+    event_length_u_range: tuple[float, float] = (0.10, 0.20)
+    """Range [min, max] for the parametric 'u' length of vertical events."""
 
     event_u_min: float = 0.2
+    """Minimum parametric 'u' value where a vertical event can be centered."""
     event_u_max: float = 0.8
+    """Maximum parametric 'u' value where a vertical event can be centered."""
     event_min_separation_u: float = 0.15
+    """Minimum parametric 'u' separation between centers of two vertical events."""
 
     path_visualizer_cfg: VisualizationMarkersCfg = VisualizationMarkersCfg(
         prim_path="/Visuals/Command/path_window",
@@ -963,3 +991,4 @@ class WindowedPathCommandCfg(CommandTermCfg):
             ),
         },
     )
+    """Configuration for visualizing the generated path and command window."""

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 class TerrainPathRuleProvider:
     """Base interface for terrain/path co-rule sampling."""
 
-    def __init__(self, cfg: "WindowedPathCommandCfg"):
+    def __init__(self, cfg: WindowedPathCommandCfg):
         self.cfg = cfg
 
     def sample(self, env: ManagerBasedRLEnv, env_ids: torch.Tensor) -> dict[str, torch.Tensor]:
@@ -48,10 +48,6 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
         device = env_ids.device
         max_events = max(self.cfg.num_bumps + self.cfg.num_dips, 1)
 
-        # Pre-allocate outputs with the "flat" default:
-        # - zero signed amplitude => no vertical deviation
-        # - zero event count => no active events
-        # Any non-flat mode only needs to fill the first `req_events` slots per env.
         signed_amplitudes = torch.zeros(num_envs, max_events, device=device)
         event_centers = torch.zeros(num_envs, max_events, device=device)
         event_lengths = torch.ones(num_envs, max_events, device=device)
@@ -60,9 +56,6 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
         num_dips = torch.zeros(num_envs, dtype=torch.long, device=device)
         shape_mode = torch.zeros(num_envs, dtype=torch.long, device=device)
 
-        # Resolve vertical profile directly from configured event counts.
-        # shape_mode convention:
-        # 0: flat, 1: bump-only, 2: dip-only, 3: mixed (bump + dip).
         req_bumps = int(self.cfg.num_bumps)
         req_dips = int(self.cfg.num_dips)
         if req_bumps < 0 or req_dips < 0:
@@ -81,13 +74,9 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
         if req_events > 0:
             if req_events > max_events:
                 raise ValueError(
-                    "Requested event count exceeds configured max events: "
-                    f"requested={req_events}, max={max_events}."
+                    f"Requested event count exceeds configured max events: requested={req_events}, max={max_events}."
                 )
 
-            # Fully parallel sampling across envs:
-            # - centers: rejection sampling in batch (no per-env loop)
-            # - lengths/amps: direct batched uniform draws
             centers = self._sample_event_centers(num_envs, req_events, device)
             lengths = torch.empty(num_envs, req_events, device=device).uniform_(*self.cfg.event_length_u_range)
 
@@ -95,7 +84,6 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
             dip_amps = -torch.empty(num_envs, req_dips, device=device).uniform_(*self.cfg.dip_amplitude_range)
             amps = torch.cat([bump_amps, dip_amps], dim=1)
 
-            # Mixed case: randomize bump/dip slot assignment independently for each env.
             if req_bumps > 0 and req_dips > 0:
                 perms = torch.argsort(torch.rand(num_envs, req_events, device=device), dim=1)
                 amps = torch.gather(amps, dim=1, index=perms)
@@ -127,13 +115,9 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
         if num_events == 1:
             return torch.empty(num_envs, 1, device=device).uniform_(u_min, u_max)
 
-        # Rejection sampling with a finite retry budget:
-        # 1) sample event centers uniformly in [u_min, u_max]
-        # 2) sort per-env so adjacent differences are meaningful
-        # 3) accept only envs whose every adjacent pair satisfies the minimum separation
         accepted = torch.zeros(num_envs, dtype=torch.bool, device=device)
         accepted_centers = torch.empty(num_envs, num_events, device=device)
-        for _ in range(self.cfg.max_sampling_attempts):
+        for _ in range(self.cfg.path_resample_retry_limit):
             centers = torch.empty(num_envs, num_events, device=device).uniform_(u_min, u_max)
             centers, _ = torch.sort(centers, dim=1)
             valid = torch.all((centers[:, 1:] - centers[:, :-1]) >= self.cfg.event_min_separation_u, dim=1)
@@ -144,29 +128,51 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
             if torch.all(accepted):
                 return accepted_centers
 
-        # Deterministic fallback if random sampling with separation fails.
         fallback = torch.linspace(u_min, u_max, num_events + 2, device=device)[1:-1].unsqueeze(0).repeat(num_envs, 1)
         return torch.where(accepted.unsqueeze(1), accepted_centers, fallback)
 
 
 class WindowedPathCommand(CommandTerm):
-    """Generate a fixed-length path at reset and expose a future waypoint window."""
+    """Generate one Bezier path at reset and expose future waypoint windows."""
 
-    cfg: "WindowedPathCommandCfg"
+    cfg: WindowedPathCommandCfg
 
-    def __init__(self, cfg: "WindowedPathCommandCfg", env: ManagerBasedRLEnv):
+    def __init__(self, cfg: WindowedPathCommandCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
 
         self.robot: Articulation = env.scene[cfg.asset_name]
 
         if self.cfg.num_waypoints < 2:
             raise ValueError(f"Expected num_waypoints >= 2, got {self.cfg.num_waypoints}.")
-        if self.cfg.num_path_samples < 4:
-            raise ValueError(f"Expected num_path_samples >= 4, got {self.cfg.num_path_samples}.")
         if self.cfg.path_length_m <= 0.0:
             raise ValueError(f"Expected path_length_m > 0, got {self.cfg.path_length_m}.")
-        if self.cfg.max_sampling_attempts < 1:
-            raise ValueError(f"Expected max_sampling_attempts >= 1, got {self.cfg.max_sampling_attempts}.")
+        if self.cfg.arc_lut_size < 4:
+            raise ValueError(f"Expected arc_lut_size >= 4, got {self.cfg.arc_lut_size}.")
+        if self.cfg.projection_anchor_count < 2:
+            raise ValueError(f"Expected projection_anchor_count >= 2, got {self.cfg.projection_anchor_count}.")
+        if self.cfg.projection_newton_iters < 0:
+            raise ValueError(f"Expected projection_newton_iters >= 0, got {self.cfg.projection_newton_iters}.")
+        if self.cfg.projection_eps <= 0.0:
+            raise ValueError(f"Expected projection_eps > 0, got {self.cfg.projection_eps}.")
+        if self.cfg.debug_path_points < 2:
+            raise ValueError(f"Expected debug_path_points >= 2, got {self.cfg.debug_path_points}.")
+        if self.cfg.path_resample_retry_limit < 1:
+            raise ValueError(f"Expected path_resample_retry_limit >= 1, got {self.cfg.path_resample_retry_limit}.")
+        if not (0.0 < self.cfg.endpoint_radius_min_ratio <= 1.0):
+            raise ValueError(f"Expected endpoint_radius_min_ratio in (0, 1], got {self.cfg.endpoint_radius_min_ratio}.")
+        if self.cfg.control_radius_min_ratio <= 0.0 or self.cfg.control_radius_max_ratio <= 0.0:
+            raise ValueError("Expected control radius ratios > 0.")
+        if self.cfg.control_radius_min_ratio > self.cfg.control_radius_max_ratio:
+            raise ValueError(
+                "Expected control_radius_min_ratio <= control_radius_max_ratio, got "
+                f"({self.cfg.control_radius_min_ratio}, {self.cfg.control_radius_max_ratio})."
+            )
+        theta_min, theta_max = self.cfg.control_delta_theta_deg_range
+        if not (0.0 <= theta_min < theta_max <= 360.0):
+            raise ValueError(
+                "Expected control_delta_theta_deg_range to satisfy 0 <= min < max <= 360, got "
+                f"{self.cfg.control_delta_theta_deg_range}."
+            )
         if not (0.0 <= self.cfg.event_u_min < self.cfg.event_u_max <= 1.0):
             raise ValueError(
                 f"Expected event_u_min < event_u_max in [0, 1], got ({self.cfg.event_u_min}, {self.cfg.event_u_max})."
@@ -177,38 +183,43 @@ class WindowedPathCommand(CommandTerm):
         self._window_offsets_s = (
             torch.arange(self.cfg.num_waypoints, device=self.device, dtype=torch.float) * self.cfg.waypoint_spacing
         )
-        self._path_sample_s_1d = torch.linspace(0.0, self.cfg.path_length_m, self.cfg.num_path_samples, device=self.device)
-        self._path_u_1d = torch.linspace(0.0, 1.0, self.cfg.num_path_samples, device=self.device)
-        self._dense_u_1d = torch.linspace(0.0, 1.0, self.cfg.num_dense_samples, device=self.device)
+        self._arc_u_1d = torch.linspace(0.0, 1.0, self.cfg.arc_lut_size, device=self.device)
+        self._anchor_u_1d = torch.linspace(0.0, 1.0, self.cfg.projection_anchor_count, device=self.device)
+        self._debug_u_1d = torch.linspace(0.0, 1.0, self.cfg.debug_path_points, device=self.device)
+        self._control_delta_theta_min = math.radians(theta_min)
+        self._control_delta_theta_max = math.radians(theta_max)
 
         self._sampling_half_extent_xy = self._compute_sampling_half_extent_xy()
         self._sampling_min_xy = -self._sampling_half_extent_xy
         self._sampling_max_xy = self._sampling_half_extent_xy
-
-        max_diag = float(torch.linalg.norm(2.0 * self._sampling_half_extent_xy).item())
-        if self.cfg.path_length_m > max_diag:
-            raise ValueError(
-                "Path length exceeds maximum diagonal span of the sampling region. "
-                f"path_length_m={self.cfg.path_length_m}, max_diagonal={max_diag:.3f}."
-            )
+        self._sampling_min_radius = float(torch.min(self._sampling_half_extent_xy).item())
 
         self.command_buffer = torch.zeros(self.num_envs, self.cfg.num_waypoints * 3, device=self.device)
 
-        # Env-local representation is the primary path storage.
-        self.path_points_e = torch.zeros(self.num_envs, self.cfg.num_path_samples, 3, device=self.device)
         self.window_points_e = torch.zeros(self.num_envs, self.cfg.num_waypoints, 3, device=self.device)
-
-        # World representation is maintained for debug visualization and logging convenience.
-        self.path_points_w = torch.zeros(self.num_envs, self.cfg.num_path_samples, 3, device=self.device)
         self.window_points_w = torch.zeros(self.num_envs, self.cfg.num_waypoints, 3, device=self.device)
+        self.path_points_w = torch.zeros(self.num_envs, self.cfg.debug_path_points, 3, device=self.device)
 
-        self.path_s = self._path_sample_s_1d.unsqueeze(0).repeat(self.num_envs, 1)
+        self._bezier_p0_xy = torch.zeros(self.num_envs, 2, device=self.device)
+        self._bezier_p1_xy = torch.zeros(self.num_envs, 2, device=self.device)
+        self._bezier_p2_xy = torch.zeros(self.num_envs, 2, device=self.device)
+
+        self._arc_s_lut = torch.zeros(self.num_envs, self.cfg.arc_lut_size, device=self.device)
         self.path_len = torch.full((self.num_envs,), self.cfg.path_length_m, device=self.device)
 
+        self.u_curr = torch.zeros(self.num_envs, device=self.device)
         self.s_curr = torch.zeros(self.num_envs, device=self.device)
         self.progress_delta = torch.zeros(self.num_envs, device=self.device)
         self.cross_track_error_xy = torch.zeros(self.num_envs, device=self.device)
         self.height_error = torch.zeros(self.num_envs, device=self.device)
+
+        self._path_z0 = torch.zeros(self.num_envs, device=self.device)
+
+        max_events = max(self.cfg.num_bumps + self.cfg.num_dips, 1)
+        self._z_signed_amplitudes = torch.zeros(self.num_envs, max_events, device=self.device)
+        self._z_event_centers = torch.zeros(self.num_envs, max_events, device=self.device)
+        self._z_event_lengths = torch.ones(self.num_envs, max_events, device=self.device)
+        self._z_num_events = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
 
         self.start_pose_w = torch.zeros(self.num_envs, 3, device=self.device)
         self.end_pose_w = torch.zeros(self.num_envs, 3, device=self.device)
@@ -219,9 +230,8 @@ class WindowedPathCommand(CommandTerm):
         self.metrics["cross_track_error_xy"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["height_error"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["progress"] = torch.zeros(self.num_envs, device=self.device)
-        self.metrics["resample_fallbacks"] = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["resample_retries"] = torch.zeros(self.num_envs, device=self.device)
 
-        # This provider is intentionally a class-level interface for future terrain/path co-rule integration.
         self.rule_provider: TerrainPathRuleProvider = FlatTerrainPathRuleProvider(cfg)
 
     def __str__(self) -> str:
@@ -229,7 +239,7 @@ class WindowedPathCommand(CommandTerm):
         msg += f"\tCommand dimension: {tuple(self.command.shape[1:])}\n"
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}\n"
         msg += f"\tWaypoints: {self.cfg.num_waypoints}, spacing: {self.cfg.waypoint_spacing} m\n"
-        msg += f"\tPath length: {self.cfg.path_length_m} m\n"
+        msg += f"\tMinimum path length threshold: {self.cfg.path_length_m} m\n"
         msg += f"\tSampling half extents xy: {tuple(self._sampling_half_extent_xy.tolist())}"
         return msg
 
@@ -250,6 +260,7 @@ class WindowedPathCommand(CommandTerm):
         env_origins = self._env.scene.env_origins[env_ids_tensor]
         start_pos_w = self.robot.data.root_pos_w[env_ids_tensor, :3].clone()
         start_pos_e = start_pos_w - env_origins
+        start_xy = start_pos_e[:, :2]
 
         rules = self.rule_provider.sample(self._env, env_ids_tensor)
         signed_amp = rules["signed_amplitudes"]
@@ -258,46 +269,61 @@ class WindowedPathCommand(CommandTerm):
         num_events = rules["num_events"]
 
         num_envs = env_ids_tensor.numel()
-        span_xy = self._sampling_max_xy - self._sampling_min_xy
-        control_xy = self._sampling_min_xy + torch.rand(num_envs, 2, device=self.device) * span_xy
-        end_xy = self._sampling_min_xy + torch.rand(num_envs, 2, device=self.device) * span_xy
+        control_xy, end_xy = self._sample_box_polar_points_batch(num_envs)
+        s_lut, path_len = self._build_arc_length_lut_batch(start_xy, control_xy, end_xy)
+        valid = torch.isfinite(path_len) & (path_len >= self.cfg.path_length_m)
 
-        dense_points_e = self._build_dense_bezier_points_batch(
-            start_pos_e,
-            control_xy,
-            end_xy,
-            signed_amp,
-            centers,
-            lengths,
-            num_events,
-        )
-        path_points_e, path_len, valid_mask = self._resample_curve_to_path_samples_batch(dense_points_e)
+        local_retries = torch.zeros(num_envs, device=self.device)
+        # Iterate to retry path sampling for invalid paths
+        for _ in range(self.cfg.path_resample_retry_limit):
+            bad_mask = ~valid
+            # Exit if all paths are valid
+            if not torch.any(bad_mask):
+                break
 
-        # We only require control/end samples to be within the env region.
-        # Dense interpolated points are allowed to go out of region by design.
-        fallback_mask = ~valid_mask
-        if torch.any(fallback_mask):
-            if not self.cfg.fail_safe_use_straight_path:
-                failed_envs = env_ids_tensor[fallback_mask].tolist()
-                raise RuntimeError(
-                    "Path sampling failed due to degenerate curve length for env_ids="
-                    f"{failed_envs[:8]}{'...' if len(failed_envs) > 8 else ''}."
-                )
-            fallback_points, fallback_len = self._build_straight_fallback_path_batch(
-                start_pos_e[fallback_mask],
-                signed_amp[fallback_mask],
-                centers[fallback_mask],
-                lengths[fallback_mask],
-                num_events[fallback_mask],
+            # Resample control and end points for invalid paths
+            control_new, end_new = self._sample_box_polar_points_batch(int(bad_mask.sum().item()))
+            control_xy[bad_mask] = control_new
+            end_xy[bad_mask] = end_new
+
+            # Re-build arc length LUT and path length for newly sampled paths
+            s_lut_new, path_len_new = self._build_arc_length_lut_batch(start_xy[bad_mask], control_new, end_new)
+            s_lut[bad_mask] = s_lut_new
+            path_len[bad_mask] = path_len_new
+            # Re-evaluate validity of these paths
+            valid[bad_mask] = torch.isfinite(path_len_new) & (path_len_new >= self.cfg.path_length_m)
+            # Increment retry count for environments that were resampled
+            local_retries[bad_mask] += 1.0
+
+        # Raise error if any path remains invalid after all retries
+        if not torch.all(valid):
+            failed = int((~valid).sum().item())
+            min_len = float(torch.min(path_len).item())
+            raise RuntimeError(
+                "Failed to sample valid Bezier path lengths after retries. "
+                f"failed_envs={failed}, min_length={min_len:.3f}, threshold={self.cfg.path_length_m:.3f}, "
+                f"retry_limit={self.cfg.path_resample_retry_limit}."
             )
-            path_points_e[fallback_mask] = fallback_points
-            path_len[fallback_mask] = fallback_len
 
-        self.path_points_e[env_ids_tensor] = path_points_e
+        self._bezier_p0_xy[env_ids_tensor] = start_xy
+        self._bezier_p1_xy[env_ids_tensor] = control_xy
+        self._bezier_p2_xy[env_ids_tensor] = end_xy
+
+        self._arc_s_lut[env_ids_tensor] = s_lut
         self.path_len[env_ids_tensor] = path_len
-        self.path_s[env_ids_tensor] = self._path_u_1d.unsqueeze(0) * path_len.unsqueeze(1)
-        self.end_pose_w[env_ids_tensor] = path_points_e[:, -1, :] + env_origins
+
+        self._path_z0[env_ids_tensor] = start_pos_e[:, 2]
+        self._z_signed_amplitudes[env_ids_tensor] = signed_amp
+        self._z_event_centers[env_ids_tensor] = centers
+        self._z_event_lengths[env_ids_tensor] = lengths
+        self._z_num_events[env_ids_tensor] = num_events
+
         self.start_pose_w[env_ids_tensor] = start_pos_w
+        end_z_rel = self._compute_z_rel_profile_batch(
+            signed_amp, centers, lengths, num_events, torch.ones(num_envs, 1, device=self.device)
+        ).squeeze(1)
+        end_pos_e = torch.cat([end_xy, (start_pos_e[:, 2] + end_z_rel).unsqueeze(1)], dim=1)
+        self.end_pose_w[env_ids_tensor] = end_pos_e + env_origins
 
         has_event = num_events > 0
         self.z_profile_params[env_ids_tensor] = 0.0
@@ -311,57 +337,116 @@ class WindowedPathCommand(CommandTerm):
         self.shape_mode[env_ids_tensor] = rules["shape_mode"]
         self.bump_active[env_ids_tensor] = rules["num_bumps"] > 0
 
-        if torch.any(fallback_mask):
-            self.metrics["resample_fallbacks"][env_ids_tensor[fallback_mask]] += 1.0
+        self.metrics["resample_retries"][env_ids_tensor] += local_retries
 
-        self.path_points_w[env_ids_tensor] = self.path_points_e[env_ids_tensor] + env_origins.unsqueeze(1)
-
+        self.u_curr[env_ids_tensor] = 0.0
         self.s_curr[env_ids_tensor] = 0.0
         self.progress_delta[env_ids_tensor] = 0.0
         self.cross_track_error_xy[env_ids_tensor] = 0.0
         self.height_error[env_ids_tensor] = 0.0
 
+        self._update_path_debug_points(env_ids_tensor, env_origins)
+
         # Ensure reset observations read fresh path commands immediately.
         self._update_command()
 
     def _update_command(self):
-        env_origins = self._env.scene.env_origins
-        root_pos_w = self.robot.data.root_pos_w[:, :3]
-        root_pos_e = root_pos_w - env_origins
-        root_quat_w = self.robot.data.root_quat_w
+        """Updates the command buffer with current path commands for the agent.
 
-        self.path_points_w[:] = self.path_points_e + env_origins.unsqueeze(1)
+        This function performs several key steps:
+        1. Retrieves the robot's current pose in the world and converts it to the environment frame.
+        2. Projects the robot's current XY position onto the Bezier path to find the closest point
+           and its corresponding parametric 'u' value and arc length 's'. It enforces non-decreasing
+           progress along the path.
+        3. Calculates cross-track (XY) and height (Z) errors, as well as progress along the path.
+        4. Determines future waypoints along the path based on current progress and predefined offsets.
+        5. Transforms these future waypoints from the environment frame to the robot's body frame
+           (relative to its yaw orientation).
+        6. Stores the transformed waypoints in the command buffer, which serves as the observation
+           for the reinforcement learning agent.
+        """
+        # Get robot's current position and orientation
+        env_origins = self._env.scene.env_origins  # Shape: (num_envs, 3)
+        root_pos_w = self.robot.data.root_pos_w[:, :3]  # Shape: (num_envs, 3) (world frame)
+        root_pos_e = root_pos_w - env_origins  # Shape: (num_envs, 3) (environment frame)
+        root_quat_w = self.robot.data.root_quat_w  # Shape: (num_envs, 4) (world frame)
 
-        path_xy_e = self.path_points_e[:, :, :2]
-        diff_xy_e = path_xy_e - root_pos_e[:, None, :2]
-        sq_dist_xy = torch.sum(diff_xy_e**2, dim=-1)
+        # Project robot's current XY position onto the path
+        root_xy = root_pos_e[:, :2]  # Shape: (num_envs, 2)
+        u_proj = self._project_to_curve(root_xy)  # Shape: (num_envs,)
 
-        nearest_idx = torch.argmin(sq_dist_xy, dim=1)
-        nearest_s = self.path_s.gather(1, nearest_idx.unsqueeze(1)).squeeze(1)
-        nearest_s = torch.maximum(nearest_s, self.s_curr)
+        # Ensure non-decreasing progress along the path (robot can't go backwards)
+        # Clamps u_proj between 0 and 1, and ensures it's >= self.u_curr
+        u_proj = torch.maximum(torch.clamp(u_proj, 0.0, 1.0), self.u_curr)  # Shape: (num_envs,)
 
-        self.progress_delta[:] = nearest_s - self.s_curr
-        self.s_curr[:] = nearest_s
+        # Update current arc length and parametric value
+        s_proj = self._u_to_s(u_proj)  # Shape: (num_envs,)
+        self.progress_delta[:] = s_proj - self.s_curr  # Shape: (num_envs,)
+        self.s_curr[:] = s_proj  # Shape: (num_envs,)
+        self.u_curr[:] = u_proj  # Shape: (num_envs,)
 
-        nearest_pts_e = self.path_points_e[torch.arange(self.num_envs, device=self.device), nearest_idx]
-        self.cross_track_error_xy[:] = torch.sqrt(
-            sq_dist_xy.gather(1, nearest_idx.unsqueeze(1)).squeeze(1).clamp_min(1.0e-8)
+        # Calculate projected 3D point on the path
+        proj_xy = self._evaluate_bezier_xy(
+            self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy, u_proj.unsqueeze(1)
+        ).squeeze(1)  # Shape: (num_envs, 2)
+        proj_z_rel = self._compute_z_rel_profile_batch(
+            self._z_signed_amplitudes,
+            self._z_event_centers,
+            self._z_event_lengths,
+            self._z_num_events,
+            u_proj.unsqueeze(1),
+        ).squeeze(1)  # Shape: (num_envs,)
+        proj_z = self._path_z0 + proj_z_rel  # Shape: (num_envs,)
+
+        # Calculate tracking errors
+        self.cross_track_error_xy[:] = torch.linalg.norm(proj_xy - root_xy, dim=1)  # Shape: (num_envs,)
+        self.height_error[:] = proj_z - root_pos_e[:, 2]  # Shape: (num_envs,)
+
+        # Determine future waypoints in terms of arc length
+        # Clamps future arc lengths to not exceed the total path length
+        future_s = torch.minimum(
+            self.s_curr.unsqueeze(1) + self._window_offsets_s.unsqueeze(0),  # Shape: (num_envs, num_waypoints)
+            self.path_len.unsqueeze(1),  # Shape: (num_envs, 1)
+        )  # Result Shape: (num_envs, num_waypoints)
+        # Convert future arc lengths back to parametric 'u' values
+        future_u = self._s_to_u(future_s)  # Shape: (num_envs, num_waypoints)
+
+        # Evaluate the Bezier curve and Z-profile at these future 'u' values
+        future_xy = self._evaluate_bezier_xy(
+            self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy, future_u
+        )  # Shape: (num_envs, num_waypoints, 2)
+        future_z_rel = self._compute_z_rel_profile_batch(
+            self._z_signed_amplitudes,
+            self._z_event_centers,
+            self._z_event_lengths,
+            self._z_num_events,
+            future_u,
+        )  # Shape: (num_envs, num_waypoints)
+        future_z = self._path_z0.unsqueeze(1) + future_z_rel  # Shape: (num_envs, num_waypoints)
+
+        # Store future waypoints in environment frame
+        self.window_points_e[:, :, :2] = future_xy  # Shape: (num_envs, num_waypoints, 2)
+        self.window_points_e[:, :, 2] = (
+            future_z  # Shape: (num_envs, num_waypoints) -> (num_envs, num_waypoints, 1) broadcasted
         )
-        self.height_error[:] = nearest_pts_e[:, 2] - root_pos_e[:, 2]
+        self.window_points_w[:] = self.window_points_e + env_origins.unsqueeze(1)  # Shape: (num_envs, num_waypoints, 3)
 
-        future_s = self.s_curr.unsqueeze(1) + self._window_offsets_s.unsqueeze(0)
-        future_s = torch.minimum(future_s, self.path_len.unsqueeze(1))
+        # Transform target vectors to robot's body frame
+        # Vector from robot's current position to each future waypoint (environment frame)
+        target_vec_e = self.window_points_e - root_pos_e.unsqueeze(1)  # Shape: (num_envs, num_waypoints, 3)
 
-        self.window_points_e[:] = self._sample_path_points(future_s)
-        self.window_points_w[:] = self.window_points_e + env_origins.unsqueeze(1)
-
-        target_vec_e = self.window_points_e - root_pos_e.unsqueeze(1)
+        # Apply inverse rotation (using only yaw from root_quat_w) to get vectors in robot's body frame
+        # yaw_quat(root_quat_w) shape: (num_envs, 4)
+        # yaw_quat(...).unsqueeze(1).expand(...) shape: (num_envs, num_waypoints, 4)
+        #                                       .reshape(-1, 4) shape: (num_envs * num_waypoints, 4)
+        # target_vec_e.reshape(-1, 3) shape: (num_envs * num_waypoints, 3)
         target_vec_b = quat_apply_inverse(
             yaw_quat(root_quat_w).unsqueeze(1).expand(-1, self.cfg.num_waypoints, -1).reshape(-1, 4),
             target_vec_e.reshape(-1, 3),
-        ).reshape(self.num_envs, self.cfg.num_waypoints, 3)
+        ).reshape(self.num_envs, self.cfg.num_waypoints, 3)  # Result shape: (num_envs, num_waypoints, 3)
 
-        self.command_buffer[:] = target_vec_b.reshape(self.num_envs, -1)
+        # Flatten the command for agent observation
+        self.command_buffer[:] = target_vec_b.reshape(self.num_envs, -1)  # Shape: (num_envs, num_waypoints * 3)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:
@@ -419,187 +504,413 @@ class WindowedPathCommand(CommandTerm):
             raise ValueError(f"Expected positive terrain region size, got {tuple(size_xy.tolist())}.")
         return 0.5 * size_xy
 
+    def _sample_box_polar_points_batch(self, num_envs: int) -> tuple[torch.Tensor, torch.Tensor]:
+        if num_envs == 0:
+            return torch.zeros(0, 2, device=self.device), torch.zeros(0, 2, device=self.device)
 
-    def _build_dense_bezier_points_batch(
-        self,
-        start_pos_e: torch.Tensor,
-        control_xy: torch.Tensor,
-        end_xy: torch.Tensor,
-        signed_amplitudes: torch.Tensor,
-        event_centers: torch.Tensor,
-        event_lengths: torch.Tensor,
-        num_events: torch.Tensor,
-    ) -> torch.Tensor:
-        dense_u = self._dense_u_1d
-        one_minus_u = 1.0 - dense_u
-        coeff0 = (one_minus_u**2).view(1, -1, 1)
-        coeff1 = (2.0 * one_minus_u * dense_u).view(1, -1, 1)
-        coeff2 = (dense_u**2).view(1, -1, 1)
+        theta_end = torch.empty(num_envs, device=self.device).uniform_(0.0, 2.0 * math.pi)
+        r_end_max = self._polar_radius_max(theta_end)
+        # Use per-angle adaptive lower bound to avoid extra rejection loops.
+        r_end_min = self.cfg.endpoint_radius_min_ratio * r_end_max
+        r_end = r_end_min + torch.rand(num_envs, device=self.device) * (r_end_max - r_end_min)
+        end_xy = torch.stack([r_end * torch.cos(theta_end), r_end * torch.sin(theta_end)], dim=1)
 
-        start_xy = start_pos_e[:, :2]
-        dense_xy = coeff0 * start_xy.unsqueeze(1) + coeff1 * control_xy.unsqueeze(1) + coeff2 * end_xy.unsqueeze(1)
-
-        dense_z_rel = self._compute_z_rel_profile_batch(
-            signed_amplitudes, event_centers, event_lengths, num_events, dense_u
+        delta_theta = torch.empty(num_envs, device=self.device).uniform_(
+            self._control_delta_theta_min,
+            self._control_delta_theta_max,
         )
-        dense_z = start_pos_e[:, 2:3] + dense_z_rel
-        return torch.cat([dense_xy, dense_z.unsqueeze(-1)], dim=2)
+        theta_ctrl = theta_end + delta_theta
+
+        r_ctrl_box_max = self._polar_radius_max(theta_ctrl)
+        lo_ratio = min(max(self.cfg.control_radius_min_ratio, 0.0), 1.0)
+        hi_ratio = min(max(self.cfg.control_radius_max_ratio, 0.0), 1.0)
+        r_ctrl_lo = lo_ratio * r_ctrl_box_max
+        r_ctrl_hi = hi_ratio * r_ctrl_box_max
+        r_ctrl_lo = torch.minimum(r_ctrl_lo, r_ctrl_hi)
+        r_ctrl = r_ctrl_lo + torch.rand(num_envs, device=self.device) * (r_ctrl_hi - r_ctrl_lo)
+
+        control_xy = torch.stack([r_ctrl * torch.cos(theta_ctrl), r_ctrl * torch.sin(theta_ctrl)], dim=1)
+        return control_xy, end_xy
+
+    def _polar_radius_max(self, theta: torch.Tensor) -> torch.Tensor:
+        """Computes the maximum radius from origin to the rectangular boundary at angle theta.
+
+        This calculates the distance from (0,0) to the intersection point with the axis-aligned
+        bounding box defined by `self._sampling_half_extent_xy`.
+
+        Args:
+            theta: The polar angle in radians.
+
+        Returns:
+            The maximum radius r such that (r*cos(theta), r*sin(theta)) is on the boundary.
+        """
+        hx = self._sampling_half_extent_xy[0]
+        hy = self._sampling_half_extent_xy[1]
+
+        # We want r such that |r * cos(theta)| <= hx  AND  |r * sin(theta)| <= hy.
+        # This implies r <= hx / |cos(theta)|  AND  r <= hy / |sin(theta)|.
+        # So r_max = min(hx / |cos(theta)|, hy / |sin(theta)|).
+        # To avoid division by zero and simplify tensor ops, we calculate the inverse:
+        # 1/r_max = max(|cos(theta)| / hx, |sin(theta)| / hy).
+        denom = torch.maximum(torch.abs(torch.cos(theta)) / hx, torch.abs(torch.sin(theta)) / hy)
+
+        # Invert back to get radius, clamping denominator to avoid division by zero.
+        return 1.0 / torch.clamp(denom, min=1.0e-8)
+
+    def _build_arc_length_lut_batch(
+        self,
+        p0_xy: torch.Tensor,
+        p1_xy: torch.Tensor,
+        p2_xy: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Builds an arc length look-up table (LUT) for a batch of Bezier curves.
+
+        Since Bezier curves are not arc-length parameterized, this function numerically
+        integrates the curve's speed profile to create a mapping from the parametric
+        variable 'u' to the actual physical arc length 's'. This LUT is crucial for
+        tasks like re-parameterizing the curve by arc length or determining the total
+        length of the path.
+
+        Args:
+            p0_xy: Tensor of shape (num_envs, 2) containing the 2D start points (P0) of the Bezier curves.
+            p1_xy: Tensor of shape (num_envs, 2) containing the 2D control points (P1) of the Bezier curves.
+            p2_xy: Tensor of shape (num_envs, 2) containing the 2D end points (P2) of the Bezier curves.
+
+        Returns:
+            A tuple containing:
+            - s_lut: A Tensor of shape (num_envs, arc_lut_size) representing the
+                     cumulative arc length at each sampled 'u' value for each curve.
+            - path_len: A Tensor of shape (num_envs,) containing the total arc length
+                        of each Bezier curve.
+        """
+        # 1. Compute tangent vectors (derivative w.r.t u) at sampled points.
+        #    This represents the "velocity" vector along the curve.
+        d1 = self._evaluate_bezier_d1_xy(p0_xy, p1_xy, p2_xy, self._arc_u_1d.unsqueeze(0).expand(p0_xy.shape[0], -1))
+
+        # 2. Compute scalar speed (magnitude of tangent vectors).
+        #    This is ds/du.
+        speed = torch.linalg.norm(d1, dim=-1)
+
+        # 3. Numerical integration using the Trapezoidal Rule.
+        #    Segment Length approx = 0.5 * (v_i + v_{i+1}) * delta_u
+        du = self._arc_u_1d[1:] - self._arc_u_1d[:-1]
+        seg_len = 0.5 * (speed[:, 1:] + speed[:, :-1]) * du.unsqueeze(0)
+
+        # 4. Build the Look-Up Table (LUT) by cumulative summation.
+        #    s_lut[i] stores the total distance traveled from the start to point i.
+        s_lut = torch.cat(
+            [torch.zeros(p0_xy.shape[0], 1, device=self.device), torch.cumsum(seg_len, dim=1)],
+            dim=1,
+        )
+
+        # Returns the full LUT and the total path length (last element).
+        return s_lut, s_lut[:, -1]
+
+    def _project_to_curve(self, query_xy: torch.Tensor) -> torch.Tensor:
+        """Projects a 2D query point (e.g., robot's XY position) onto the Bezier curve.
+
+        This function finds the parametric 'u' value on the Bezier curve that corresponds
+        to the point closest to the given 'query_xy'. It uses a two-stage approach:
+        first, a rough approximation using anchor points, followed by a few iterations
+        of Newton's method for refinement.
+
+        Args:
+            query_xy: A Tensor of shape (num_envs, 2) representing the 2D query points
+                      (e.g., robot's XY position in the environment frame).
+
+        Returns:
+            A Tensor of shape (num_envs,) representing the parametric 'u' value (0 to 1)
+            on the Bezier curve closest to each query point.
+        """
+        # --- Stage 1: Initial Approximation using Anchor Points ---
+        # Evaluate the Bezier curve at a set of pre-defined anchor 'u' values.
+        # anchor_xy shape: (num_envs, projection_anchor_count, 2)
+        anchor_xy = self._evaluate_bezier_xy(
+            self._bezier_p0_xy,
+            self._bezier_p1_xy,
+            self._bezier_p2_xy,
+            self._anchor_u_1d,  # _anchor_u_1d shape: (projection_anchor_count,)
+        )
+        # Calculate squared distance from each query_xy to all anchor points.
+        # query_xy.unsqueeze(1) shape: (num_envs, 1, 2)
+        # anchor_sq_dist shape: (num_envs, projection_anchor_count)
+        anchor_sq_dist = torch.sum((anchor_xy - query_xy.unsqueeze(1)) ** 2, dim=-1)
+        # Find the index of the closest anchor point for each environment.
+        # anchor_idx shape: (num_envs,)
+        anchor_idx = torch.argmin(anchor_sq_dist, dim=1)
+        # Use the 'u' value of the closest anchor as the initial guess (u0).
+        # u0 shape: (num_envs,)
+        u0 = self._anchor_u_1d[anchor_idx]
+
+        # --- Stage 2: Refinement using Newton's Method ---
+        u = u0  # Current 'u' value for iteration.
+        # Pre-compute the second derivative of the Bezier curve (constant for quadratic Bezier).
+        # d2 shape: (num_envs, 2)
+        d2 = self._evaluate_bezier_d2_xy(self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy)
+        eps = self.cfg.projection_eps  # Small epsilon for numerical stability.
+
+        # Perform fixed number of Newton iterations for refinement.
+        for _ in range(self.cfg.projection_newton_iters):
+            # Evaluate the point on the curve at current 'u'.
+            # b shape: (num_envs, 2)
+            b = self._evaluate_bezier_xy(
+                self._bezier_p0_xy,
+                self._bezier_p1_xy,
+                self._bezier_p2_xy,
+                u.unsqueeze(1),  # u.unsqueeze(1) shape: (num_envs, 1)
+            ).squeeze(1)
+            # Evaluate the first derivative (tangent vector) at current 'u'.
+            # d1 shape: (num_envs, 2)
+            d1 = self._evaluate_bezier_d1_xy(
+                self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy, u.unsqueeze(1)
+            ).squeeze(1)
+            # Calculate the residual vector from the query point to the point on the curve.
+            # residual shape: (num_envs, 2)
+            residual = b - query_xy
+
+            # Compute 'g' and 'h' for Newton's method.
+            # g is effectively the dot product of residual and tangent: residual . d1 = 0 at closest point.
+            # g shape: (num_envs,)
+            g = torch.sum(residual * d1, dim=1)
+            # h is the derivative of g with respect to u.
+            # h shape: (num_envs,)
+            h = torch.sum(d1 * d1, dim=1) + torch.sum(residual * d2, dim=1)
+
+            # Denominator for Newton's update, with numerical stability against near-zero 'h'.
+            denom = torch.where(
+                torch.abs(h) >= eps,
+                h,
+                torch.where(h >= 0.0, torch.full_like(h, eps), torch.full_like(h, -eps)),
+            )
+            # Newton's step: u_new = u - g / h. Clamp to [0, 1] range.
+            # u_new shape: (num_envs,)
+            u_new = torch.clamp(u - g / denom, 0.0, 1.0)
+            # Update 'u', handling potential NaN/inf results by falling back to current 'u' (or u0).
+            u = torch.where(torch.isfinite(u_new), u_new, u0)  # Robustness check
+
+        return u  # Final refined 'u' value.
+
+    def _u_to_s(self, u_query: torch.Tensor) -> torch.Tensor:
+        """Converts parametric 'u' values to arc length 's' values using linear interpolation on the pre-computed LUT.
+
+        Args:
+            u_query: Parametric 'u' values (0 to 1) to convert.
+
+        Returns:
+            Corresponding arc length 's' values.
+        """
+        is_vector = u_query.dim() == 1
+        if is_vector:
+            u_query = u_query.unsqueeze(1)
+
+        # Scale u_query to float indices for the LUT, clamping to [0, 1]
+        idx_float = u_query.clamp(0.0, 1.0) * (self.cfg.arc_lut_size - 1)
+
+        # Determine the lower and upper integer indices for interpolation
+        idx_lo = torch.floor(idx_float).to(torch.long)
+        idx_lo = torch.clamp(idx_lo, 0, self.cfg.arc_lut_size - 1)
+        idx_hi = torch.clamp(idx_lo + 1, 0, self.cfg.arc_lut_size - 1)
+
+        # Gather corresponding arc lengths from the LUT
+        s_lo = torch.gather(self._arc_s_lut, 1, idx_lo)
+        s_hi = torch.gather(self._arc_s_lut, 1, idx_hi)
+
+        # Perform linear interpolation
+        alpha = idx_float - idx_lo.to(torch.float)
+        s = s_lo + alpha * (s_hi - s_lo)
+
+        return s.squeeze(1) if is_vector else s
+
+    def _s_to_u(self, s_query: torch.Tensor) -> torch.Tensor:
+        """Converts arc length 's' values to parametric 'u' values using linear interpolation on the pre-computed LUT.
+
+        Args:
+            s_query: Arc length 's' values to convert.
+
+        Returns:
+            Corresponding parametric 'u' values (0 to 1).
+        """
+        is_vector = s_query.dim() == 1
+        if is_vector:
+            s_query = s_query.unsqueeze(1)
+
+        # Clamp s_query to be non-negative
+        s_query = torch.clamp(s_query, min=0.0)
+
+        # Use searchsorted to find the index where s_query would fit into _arc_s_lut
+        idx_hi = torch.searchsorted(self._arc_s_lut, s_query, right=False)
+        idx_hi = torch.clamp(idx_hi, 1, self.cfg.arc_lut_size - 1)
+
+        # Determine the lower integer index for interpolation
+        idx_lo = idx_hi - 1
+
+        # Gather corresponding arc lengths from the LUT
+        s_lo = torch.gather(self._arc_s_lut, 1, idx_lo)
+        s_hi = torch.gather(self._arc_s_lut, 1, idx_hi)
+
+        # Calculate corresponding 'u' values from indices (uniform sampling)
+        u_lo = idx_lo.to(torch.float) / (self.cfg.arc_lut_size - 1)
+        u_hi = idx_hi.to(torch.float) / (self.cfg.arc_lut_size - 1)
+
+        # Perform linear interpolation, clamping denominator for stability
+        denom = (s_hi - s_lo).clamp_min(1.0e-6)
+        alpha = (s_query - s_lo) / denom
+        u = u_lo + alpha * (u_hi - u_lo)
+
+        # Clamp final 'u' to ensure it's within [0, 1] range
+        u = torch.clamp(u, 0.0, 1.0)
+
+        return u.squeeze(1) if is_vector else u
+
+    def _evaluate_bezier_xy(
+        self,
+        p0_xy: torch.Tensor,
+        p1_xy: torch.Tensor,
+        p2_xy: torch.Tensor,
+        u: torch.Tensor,
+    ) -> torch.Tensor:
+        if u.dim() == 1:
+            one_minus_u = (1.0 - u).view(1, -1, 1)
+            u_view = u.view(1, -1, 1)
+        elif u.dim() == 2:
+            one_minus_u = (1.0 - u).unsqueeze(-1)
+            u_view = u.unsqueeze(-1)
+        else:
+            raise ValueError(f"Expected u to be 1D or 2D, got shape {tuple(u.shape)}.")
+
+        coeff0 = one_minus_u * one_minus_u
+        coeff1 = 2.0 * one_minus_u * u_view
+        coeff2 = u_view * u_view
+        return coeff0 * p0_xy.unsqueeze(1) + coeff1 * p1_xy.unsqueeze(1) + coeff2 * p2_xy.unsqueeze(1)
+
+    def _evaluate_bezier_d1_xy(
+        self,
+        p0_xy: torch.Tensor,
+        p1_xy: torch.Tensor,
+        p2_xy: torch.Tensor,
+        u: torch.Tensor,
+    ) -> torch.Tensor:
+        if u.dim() == 1:
+            u = u.unsqueeze(0).expand(p0_xy.shape[0], -1)
+        elif u.dim() != 2:
+            raise ValueError(f"Expected u to be 1D or 2D, got shape {tuple(u.shape)}.")
+
+        u_view = u.unsqueeze(-1)
+        one_minus_u = (1.0 - u).unsqueeze(-1)
+        return 2.0 * (one_minus_u * (p1_xy - p0_xy).unsqueeze(1) + u_view * (p2_xy - p1_xy).unsqueeze(1))
+
+    def _evaluate_bezier_d2_xy(
+        self,
+        p0_xy: torch.Tensor,
+        p1_xy: torch.Tensor,
+        p2_xy: torch.Tensor,
+    ) -> torch.Tensor:
+        return 2.0 * (p2_xy - 2.0 * p1_xy + p0_xy)
 
     def _compute_z_rel_profile_batch(
         self,
-        signed_amplitudes: torch.Tensor,
-        event_centers: torch.Tensor,
-        event_lengths: torch.Tensor,
-        num_events: torch.Tensor,
-        u: torch.Tensor,
+        signed_amplitudes: torch.Tensor,  # Shape: (num_envs, max_events)
+        event_centers: torch.Tensor,  # Shape: (num_envs, max_events)
+        event_lengths: torch.Tensor,  # Shape: (num_envs, max_events)
+        num_events: torch.Tensor,  # Shape: (num_envs,)
+        u: torch.Tensor,  # Shape: (num_envs, num_u_points) or (num_u_points,)
     ) -> torch.Tensor:
+        """Computes the relative Z-height profile for a batch of paths.
+
+        This function calculates the combined Z-height deviation from a flat plane
+        for given parametric 'u' values, based on a set of defined events (bumps/dips).
+        Each event contributes a half-cosine shaped profile.
+
+        Args:
+            signed_amplitudes: Tensor of shape (num_envs, max_events) containing the
+                               amplitude of each event (positive for bump, negative for dip).
+            event_centers: Tensor of shape (num_envs, max_events) containing the
+                           parametric 'u' center of each event.
+            event_lengths: Tensor of shape (num_envs, max_events) containing the
+                           parametric 'u' length of each event.
+            num_events: Tensor of shape (num_envs,) indicating the actual number of
+                        active events for each environment.
+            u: Tensor of shape (num_envs, num_u_points) or (num_u_points,).
+               The parametric 'u' values (from 0 to 1) at which to evaluate the Z-profile.
+
+        Returns:
+            A Tensor of shape (num_envs, num_u_points) representing the relative
+            Z-height profile for each environment at each 'u' value.
+        """
         num_envs = signed_amplitudes.shape[0]
         max_events = signed_amplitudes.shape[1]
-        if max_events == 0:
-            return torch.zeros(num_envs, u.shape[0], device=self.device)
 
+        # Early exit if no events are configured (flat profile)
+        if max_events == 0:
+            if u.dim() == 1:
+                return torch.zeros(num_envs, u.shape[0], device=self.device)  # Shape: (num_envs, num_u_points)
+            return torch.zeros(num_envs, u.shape[1], device=self.device)  # Shape: (num_envs, num_u_points)
+
+        # Expand event properties for broadcasting with 'u'
+        # Shape: (num_envs, max_events, 1)
         center = event_centers.unsqueeze(-1)
+        # Clamp min to prevent division by zero or very small lengths
         length = event_lengths.unsqueeze(-1).clamp_min(1.0e-4)
         signed_amp = signed_amplitudes.unsqueeze(-1)
 
-        t = (u.view(1, 1, -1) - center) / (0.5 * length)
-        inside = (t.abs() <= 1.0).to(u.dtype)
+        # Prepare 'u' for broadcasting against event properties
+        # If u is (num_u_points,), transform to (1, 1, num_u_points) for broadcasting
+        # If u is (num_envs, num_u_points), transform to (num_envs, 1, num_u_points)
+        if u.dim() == 1:
+            u_eval = u.view(1, 1, -1)  # Shape: (1, 1, num_u_points)
+        elif u.dim() == 2:
+            u_eval = u.unsqueeze(1)  # Shape: (num_envs, 1, num_u_points)
+        else:
+            raise ValueError(f"Expected u to be 1D or 2D, got shape {tuple(u.shape)}.")
+
+        # Calculate normalized local parameter 't' for each u value relative to each event.
+        # t ranges from -1 to 1 within the event's length.
+        # Shape: (num_envs, max_events, num_u_points)
+        t = (u_eval - center) / (0.5 * length)
+
+        # Create a mask for 'u' values that fall within the event's parametric range.
+        # Shape: (num_envs, max_events, num_u_points)
+        inside = (t.abs() <= 1.0).to(u_eval.dtype)
+
+        # Compute the half-cosine shape for the bump/dip.
+        # This yields 1.0 at event center (t=0) and 0.0 at event boundaries (t=-1 or t=1).
+        # Shape: (num_envs, max_events, num_u_points)
         cosine_bump = 0.5 * (1.0 + torch.cos(math.pi * torch.clamp(t, -1.0, 1.0)))
 
-        event_mask = (torch.arange(max_events, device=self.device).unsqueeze(0) < num_events.unsqueeze(1)).to(u.dtype)
+        # Create a mask to consider only active events for each environment.
+        # If num_events[env_idx] is 3, then event_mask[env_idx, 0:3] will be 1, rest 0.
+        # Shape: (1, max_events) -> (num_envs, max_events) after broadcasting num_events.unsqueeze(1)
+        # Then unsqueezed again to (num_envs, max_events, 1) for final multiplication.
+        event_mask = (torch.arange(max_events, device=self.device).unsqueeze(0) < num_events.unsqueeze(1)).to(
+            u_eval.dtype
+        )
+
+        # Combine all factors: amplitude, inside-event mask, cosine shape, and active event mask.
+        # Sums contributions from all active events for each (env, u_point) pair.
+        # Shape: (num_envs, max_events, num_u_points) -> (num_envs, num_u_points) after sum
         weighted = signed_amp * inside * cosine_bump * event_mask.unsqueeze(-1)
         return torch.sum(weighted, dim=1)
 
-    def _resample_curve_to_path_samples_batch(self, dense_points_e: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        dense_xy = dense_points_e[:, :, :2]
-        seg_len = torch.linalg.norm(dense_xy[:, 1:] - dense_xy[:, :-1], dim=-1)
-        cum_len = torch.cat([torch.zeros(seg_len.shape[0], 1, device=self.device), torch.cumsum(seg_len, dim=1)], dim=1)
+    def _update_path_debug_points(self, env_ids: torch.Tensor, env_origins: torch.Tensor):
+        if env_ids.numel() == 0:
+            return
 
-        total_len = cum_len[:, -1]
-        valid = torch.isfinite(total_len) & (total_len >= 1.0e-4)
-        safe_len = torch.where(valid, total_len, torch.ones_like(total_len))
-        s_query = self._path_u_1d.unsqueeze(0) * safe_len.unsqueeze(1)
+        p0 = self._bezier_p0_xy[env_ids]
+        p1 = self._bezier_p1_xy[env_ids]
+        p2 = self._bezier_p2_xy[env_ids]
 
-        idx_hi = torch.searchsorted(cum_len, s_query, right=False)
-        idx_hi = torch.clamp(idx_hi, 1, dense_points_e.shape[1] - 1)
-        idx_lo = idx_hi - 1
-
-        s_lo = torch.gather(cum_len, 1, idx_lo)
-        s_hi = torch.gather(cum_len, 1, idx_hi)
-        alpha = (s_query - s_lo) / (s_hi - s_lo).clamp_min(1.0e-6)
-
-        gather_lo = idx_lo.unsqueeze(-1).expand(-1, -1, 3)
-        gather_hi = idx_hi.unsqueeze(-1).expand(-1, -1, 3)
-        pts_lo = torch.gather(dense_points_e, 1, gather_lo)
-        pts_hi = torch.gather(dense_points_e, 1, gather_hi)
-        fixed_path = pts_lo + alpha.unsqueeze(-1) * (pts_hi - pts_lo)
-        return fixed_path, total_len, valid
-
-    def _build_straight_fallback_path_batch(
-        self,
-        start_pos_e: torch.Tensor,
-        signed_amplitudes: torch.Tensor,
-        event_centers: torch.Tensor,
-        event_lengths: torch.Tensor,
-        num_events: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        eps = 1.0e-3
-        x_min = self._sampling_min_xy[0] + eps
-        x_max = self._sampling_max_xy[0] - eps
-        y_min = self._sampling_min_xy[1] + eps
-        y_max = self._sampling_max_xy[1] - eps
-
-        start_xy = torch.clamp(start_pos_e[:, :2], self._sampling_min_xy + eps, self._sampling_max_xy - eps)
-
-        dirs = torch.tensor(
-            [
-                [1.0, 0.0],
-                [-1.0, 0.0],
-                [0.0, 1.0],
-                [0.0, -1.0],
-                [1.0, 1.0],
-                [1.0, -1.0],
-                [-1.0, 1.0],
-                [-1.0, -1.0],
-            ],
-            device=self.device,
+        debug_xy = self._evaluate_bezier_xy(p0, p1, p2, self._debug_u_1d)
+        debug_z_rel = self._compute_z_rel_profile_batch(
+            self._z_signed_amplitudes[env_ids],
+            self._z_event_centers[env_ids],
+            self._z_event_lengths[env_ids],
+            self._z_num_events[env_ids],
+            self._debug_u_1d,
         )
-        dirs = dirs / torch.linalg.norm(dirs, dim=1, keepdim=True)
+        debug_z = self._path_z0[env_ids].unsqueeze(1) + debug_z_rel
 
-        p = start_xy.unsqueeze(1)
-        d = dirs.unsqueeze(0).expand(start_xy.shape[0], -1, -1)
-        inf = torch.full((start_xy.shape[0], dirs.shape[0]), float("inf"), device=self.device)
-
-        px = p[:, :, 0]
-        py = p[:, :, 1]
-        dx = d[:, :, 0]
-        dy = d[:, :, 1]
-
-        x_parallel = dx.abs() < 1.0e-9
-        y_parallel = dy.abs() < 1.0e-9
-        x_inside = torch.logical_and(px >= x_min, px <= x_max)
-        y_inside = torch.logical_and(py >= y_min, py <= y_max)
-
-        tx1 = torch.where(x_parallel, -inf, (x_min - px) / dx)
-        tx2 = torch.where(x_parallel, inf, (x_max - px) / dx)
-        ty1 = torch.where(y_parallel, -inf, (y_min - py) / dy)
-        ty2 = torch.where(y_parallel, inf, (y_max - py) / dy)
-
-        tx_low = torch.minimum(tx1, tx2)
-        tx_high = torch.maximum(tx1, tx2)
-        ty_low = torch.minimum(ty1, ty2)
-        ty_high = torch.maximum(ty1, ty2)
-
-        t_enter = torch.maximum(tx_low, ty_low)
-        t_exit = torch.minimum(tx_high, ty_high)
-
-        valid_axis = torch.logical_and(torch.logical_or(~x_parallel, x_inside), torch.logical_or(~y_parallel, y_inside))
-        valid_interval = torch.logical_and(valid_axis, t_enter <= t_exit)
-        corridor_len = torch.where(valid_interval, t_exit - t_enter, torch.full_like(t_exit, -float("inf")))
-
-        best_idx = torch.argmax(corridor_len, dim=1)
-        batch_ids = torch.arange(start_xy.shape[0], device=self.device)
-        best_len = corridor_len[batch_ids, best_idx]
-        if torch.any(best_len < self.cfg.path_length_m):
-            min_len = float(torch.min(best_len).item())
-            raise RuntimeError(
-                "Fallback path construction failed because the sampling region cannot host the configured path length. "
-                f"required={self.cfg.path_length_m}, min_available={min_len:.3f}"
-            )
-
-        best_dir = dirs[best_idx]
-        best_enter = t_enter[batch_ids, best_idx]
-        best_exit = t_exit[batch_ids, best_idx]
-
-        p0_xy = start_xy + best_enter.unsqueeze(1) * best_dir
-        p1_xy = start_xy + best_exit.unsqueeze(1) * best_dir
-
-        dense_u = self._dense_u_1d
-        dense_xy = p0_xy.unsqueeze(1) + dense_u.view(1, -1, 1) * (p1_xy - p0_xy).unsqueeze(1)
-
-        dense_z_rel = self._compute_z_rel_profile_batch(
-            signed_amplitudes, event_centers, event_lengths, num_events, dense_u
-        )
-        dense_z = start_pos_e[:, 2:3] + dense_z_rel
-        dense_points_e = torch.cat([dense_xy, dense_z.unsqueeze(-1)], dim=2)
-
-        fixed_path, total_len, valid = self._resample_curve_to_path_samples_batch(dense_points_e)
-        if not torch.all(valid):
-            raise RuntimeError("Fallback path resampling unexpectedly failed.")
-        return fixed_path, total_len
-
-    def _sample_path_points(self, s_query: torch.Tensor) -> torch.Tensor:
-        safe_len = self.path_len.clamp_min(1.0e-6).unsqueeze(1)
-        idx_float = (s_query / safe_len) * (self.cfg.num_path_samples - 1)
-        idx_lo = torch.floor(idx_float).to(torch.long)
-        idx_lo = torch.clamp(idx_lo, 0, self.cfg.num_path_samples - 1)
-        idx_hi = torch.clamp(idx_lo + 1, 0, self.cfg.num_path_samples - 1)
-        alpha = (idx_float - idx_lo.to(torch.float)).unsqueeze(-1)
-
-        env_ids = torch.arange(self.num_envs, device=self.device).unsqueeze(1)
-        points_lo = self.path_points_e[env_ids, idx_lo]
-        points_hi = self.path_points_e[env_ids, idx_hi]
-        return points_lo + alpha * (points_hi - points_lo)
+        debug_points_e = torch.cat([debug_xy, debug_z.unsqueeze(-1)], dim=2)
+        self.path_points_w[env_ids] = debug_points_e + env_origins.unsqueeze(1)
 
 
 @configclass
@@ -613,12 +924,20 @@ class WindowedPathCommandCfg(CommandTermCfg):
     num_waypoints: int = 12
     waypoint_spacing: float = 0.10
 
+    # Minimum acceptable path length threshold used in resampling checks.
     path_length_m: float = 6.0
-    num_path_samples: int = 301
-    num_dense_samples: int = 241
 
-    max_sampling_attempts: int = 64
-    fail_safe_use_straight_path: bool = True
+    arc_lut_size: int = 33
+    projection_anchor_count: int = 17
+    projection_newton_iters: int = 2
+    projection_eps: float = 1.0e-6
+    debug_path_points: int = 121
+
+    endpoint_radius_min_ratio: float = 0.85
+    control_radius_min_ratio: float = 0.30
+    control_radius_max_ratio: float = 1.30
+    control_delta_theta_deg_range: tuple[float, float] = (70.0, 290.0)
+    path_resample_retry_limit: int = 16
 
     num_bumps: int = 0
     num_dips: int = 0

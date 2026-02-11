@@ -16,8 +16,8 @@
 我理解你的核心诉求是：把“操作者/上层规划器的意图（想跳一下、想蹲着走、想做某种展示技能）”从被动的环境触发，变成**可主动调控、且能泛化到训练未见场景**的接口；你提出用“path（紧凑waypoints序列）的形状”来隐式表达技能意图，这是个很有潜力的方向。
 
 先问3个关键澄清（你回答后我可以把方案收敛成1–2条最可发论文的主线）：
-1) 你想让 path 表达的是 **机体质心/基座轨迹**（base/CoM pose trajectory），还是 **足端轨迹/落脚点序列**，或两者都有？  
-2) 你希望“跳/蹲”是**离散技能**（必须触发明确模式），还是**连续风格**（高度/步态/弹性可连续调）？  
+1) 你想让 path 表达的是 **机体质心/基座轨迹**（base/CoM pose trajectory），还是 **足端轨迹/落脚点序列**，或两者都有？
+2) 你希望“跳/蹲”是**离散技能**（必须触发明确模式），还是**连续风格**（高度/步态/弹性可连续调）？
 3) 你能接受额外1–2维的显式command吗（例如 `style` 或 `clearance`），还是坚持“只靠path形状”？
 
 下面先做发散式头脑风暴（我会同时指出可能的坑与对应设计）。
@@ -37,7 +37,7 @@
 - 几何：空间曲线（shape）
 - 时序：速度轮廓/相位推进（timing）
 两种做法：
-1) path点带时间戳（或每段期望速度）  
+1) path点带时间戳（或每段期望速度）
 2) 策略内部学一个 `progress`（沿path投影进度）+ 外部只给“期望进度速度”
 这样“想突然跳一下”就不是靠地形触发，而是操作者把某段的速度轮廓/相位压缩，策略更容易学到“必须爆发离地”。
 
@@ -85,7 +85,7 @@
 - 在平地也要大量采样“上凸/下凹/急变速”片段，否则策略会学到“平地永远不跳”。
 - 做法：随机生成path片段拼接（语法生成器），并对每段随机化：
   - 高度H、长度L、提前量（从看到凸起到起跳的lead time）、速度轮廓
-- 同时对地形随机化，但不要让“地形=触发器”成为捷径：  
+- 同时对地形随机化，但不要让“地形=触发器”成为捷径：
   - 训练时刻意加入“平地凸起意图”与“有障碍但意图平走”的对照样本（counterfactual pairing）。
 
 ### 给跳跃一个“可学习的中间监督”（不一定要人工标签）
@@ -103,11 +103,11 @@
 ## 4) 你这个“跳圆环”的例子，怎么把它变成最有说服力的实验
 
 **关键不是“环境里有圆环”，而是“意图是穿越一个空间约束”**。可以设计几组任务：
-- 平地展示：给一段`BUMP` path，要求原地/前进跳（无障碍）  
+- 平地展示：给一段`BUMP` path，要求原地/前进跳（无障碍）
 - 未见几何：圆环高度/半径/位置随机，但训练里从不出现“圆环模型”；只在测试时出现。输入给策略的依然只是path（穿过圆环中心的上凸轨迹）+ 常规本体状态（可选再加深度/激光用于落地区域安全）。
 - 对照组（baseline）：
-  1) 传统 velocity / target pose command  
-  2) 传统方法 + 环境感知触发器（遇到障碍才跳）  
+  1) 传统 velocity / target pose command
+  2) 传统方法 + 环境感知触发器（遇到障碍才跳）
   3) 你的 path-command（无障碍也可跳、且能按操作者意图跳）
 
 指标建议：
@@ -116,8 +116,8 @@
 - 可调性：H从小到大连续变化时，实际最大离地高度/基座最低高度是否单调可控
 - 稳定与安全：跌倒率、峰值关节力矩、摩擦利用率
 
-如果你愿意，我可以基于你对上面3个澄清问题的回答，把它收敛成一个清晰的研究主张（problem→method→experiments→expected contributions），并给出两条最可能“可投”的路线：  
-- `MoE + Path Grammar`（更强调人机接口与可控性）  
+如果你愿意，我可以基于你对上面3个澄清问题的回答，把它收敛成一个清晰的研究主张（problem→method→experiments→expected contributions），并给出两条最可能“可投”的路线：
+- `MoE + Path Grammar`（更强调人机接口与可控性）
 - `Hierarchical + Feasibilization + Safety Layer`（更强调泛化与工程落地）
 
 ---
@@ -151,9 +151,9 @@ path中一定要有时间信息嘛？如果不加上可以训练出来嘛，我�
   - **训练更挑超参**：专家数量、负载均衡、门控噪声、序列模型等都影响稳定性。
 - 你这题里MoE建议配置（关键点）
   - Gate输入：未来窗口waypoints（建议用**相对坐标**+局部几何特征）+ proprio（速度/姿态/角速度），输出K个权重。
-  - 正则：  
-    1) **load balancing**（防塌缩）  
-    2) **temporal consistency**（相邻时刻gate变化惩罚，保证连续切换）  
+  - 正则：
+    1) **load balancing**（防塌缩）
+    2) **temporal consistency**（相邻时刻gate变化惩罚，保证连续切换）
     3) **expert diversity**（比如对专家中间特征做去相关/互信息约束，避免学成同一个策略）
   - 专家形式：每个专家一个小policy头（共享backbone + 多头常常更稳）。
 
@@ -166,7 +166,7 @@ path中一定要有时间信息嘛？如果不加上可以训练出来嘛，我�
   - **teacher输入必须匹配student**：如果teacher用了额外信息（比如接触相位、地形、显式时间、脚接触标签），student没有这些输入，蒸馏会出现“学不会/学成平均行为”。
   - **多模态会被平均掉**：如果teacher在相同输入下存在多种合理动作，MSE式蒸馏容易“折中”，把跳跃/不跳变成怪异半跳。
 - 你这题里蒸馏更合理的用法
-  1) **先训练MoE当teacher**（同输入：未来path窗口+proprio），再蒸馏成单policy用于部署；  
+  1) **先训练MoE当teacher**（同输入：未来path窗口+proprio），再蒸馏成单policy用于部署；
   2) 或者多teacher（每个技能单独RL）→ 用**path编码出来的latent**作为条件做conditional distillation（但注意你说“只靠path形状”，latent必须完全由path窗口决定，不能额外给“技能ID”）。
 
 结论（偏建议）：**先MoE把可控性/多模态学出来，再考虑蒸馏做部署与简化**。单独只做蒸馏，往往“看起来能走”，但你想要的“平地也能按意图跳一下/蹲着走”不一定可靠。
@@ -174,7 +174,7 @@ path中一定要有时间信息嘛？如果不加上可以训练出来嘛，我�
 ---
 
 ## 2) 为什么“仅靠 z_base 可能不足以决定起跳时机/落地足型/接触序列”？
-因为从控制角度这是一种**欠定（underdetermined）**的指令：  
+因为从控制角度这是一种**欠定（underdetermined）**的指令：
 同一个未来的`z_base(s)`（甚至加上`x,y,yaw`的空间曲线）在物理上仍对应很多不同的内部实现，而不同实现对成功率差别巨大：
 
 - **起跳时机依赖“沿path推进速度/相位”**：什么时候把竖直冲量打出去，取决于你在凸起段的“进度”和当前速度；同一条空间凸起曲线，慢走可能无需腾空，快走则必须腾空，否则跟踪误差/稳定性爆炸。
@@ -204,7 +204,7 @@ path中一定要有时间信息嘛？如果不加上可以训练出来嘛，我�
 ---
 
 ## 4) 我需要再确认两个实现细节（会影响你选MoE还是蒸馏）
-1) 你的policy输出是什么层级：直接关节力矩？PD目标？还是更高层（CoM加速度/足端目标）？  
+1) 你的policy输出是什么层级：直接关节力矩？PD目标？还是更高层（CoM加速度/足端目标）？
 2) waypoints是在世界坐标还是机体坐标？是否包含`yaw`，以及`z`是绝对高度还是相对当前高度？
 
 你回这两点后，我可以给你一套更具体的“最小可行系统”配置：MoE结构（K取多少、gate/专家网络怎么吃窗口）、关键正则项、以及如果要蒸馏该怎么避免多模态平均化（比如用分布蒸馏/多头蒸馏而不是纯MSE）。
@@ -231,7 +231,7 @@ waypoints应该再机体坐标系。请你帮我评估一下，是否应该包�
   - 好处：你能明确要求“边蹲边转/跳前先对准方向”，更像可控接口。
   - 风险：yaw很容易变成“技能ID”的替代输入（例如一给某种yaw变化就跳），削弱“形状触发”的纯度。
 
-折中做法（我推荐你优先尝试）：  
+折中做法（我推荐你优先尝试）：
 - 从未来窗口的`(x,y)`路径**计算一个“期望航向”**（例如窗口末端切线方向或平均切线），把它当成**派生特征**输入（例如`delta_heading`），而不是把每个点的yaw当输入。这样依然是“只靠形状”，但给了足够的转向信息。
 
 ## `z` 用相对高度还是绝对高度
@@ -242,7 +242,7 @@ waypoints应该再机体坐标系。请你帮我评估一下，是否应该包�
 - 相对高度天然满足你想要的“平地也能展示跳一下/蹲着走”：操作者给一个上凸/下凹的`z`轮廓即可。
 - 对“跳圆环”这类需要“世界高度约束”的场景：上层规划器完全可以先用感知/定位把圆环高度换算成“相对当前机器人”的所需`z`偏移，再生成path；policy依然只看相对shape，不违背你的约束。
 
-一个关键实现细节（强烈建议）：  
+一个关键实现细节（强烈建议）：
 - 虽然你说“机体坐标系”，但`z`最好定义在**重力对齐的up方向**（world-up），而`x,y`在机体水平面（或机体yaw对齐的水平面）——也就是“base为原点，但z是竖直向上”。这样“上凸/下凹”在不同姿态下语义一致，学习会明显更稳。
 
 如果你愿意，我下一步可以把这两个选择落成一套明确的command格式（例如每个点`[x_body, y_body, z_rel]` + 1个派生`delta_heading`），并给出对应的MoE gate输入特征（曲率、凸起高度、持续长度等）来最大化“只靠形状也能稳定触发跳/蹲”的可控性。
@@ -331,7 +331,7 @@ MoE（Mixture of Experts）在你这个腿式机器人RL里可以理解成：**�
 你需要先把不同技能分别训练好吗？
 - **不一定需要。**MoE完全可以**端到端联合训练**：gate和所有专家一起用同一个RL目标优化，让系统自己把数据分配给不同专家，自动形成“走/蹲/跳”等模式分工。
 - 但在两种情况下，“先分开训”会更省事：
-  1) **某些技能特别难探索**（例如跳跃腾空、落地吸收），从零开始联合训很慢、容易学偏；  
+  1) **某些技能特别难探索**（例如跳跃腾空、落地吸收），从零开始联合训很慢、容易学偏；
   2) 你希望每个技能有很明确的行为边界（比如一个专家专门“低姿态”，一个专门“腾空/落地”），便于诊断与控制。
 
 更具体地说，常见有3条训练路线（从工程可落地角度）：
@@ -476,26 +476,26 @@ MoE 当然可以处理“跳跃难训、且不同技能奖励不一致”的情�
 可选论文题目（按风格分组，给你挑方向）
 
 偏“接口/意图/可控性”（HRI/learning-from-command）
-1) Shape-Conditioned Locomotion: Controlling Legged Skills via Future Path Geometry  
-2) A Geometry-Only Command Interface for Continuous Skill Modulation in Legged Robots  
-3) From Velocity to Geometry: Path-Shape Commands for Operator-Directed Legged Behaviors  
+1) Shape-Conditioned Locomotion: Controlling Legged Skills via Future Path Geometry
+2) A Geometry-Only Command Interface for Continuous Skill Modulation in Legged Robots
+3) From Velocity to Geometry: Path-Shape Commands for Operator-Directed Legged Behaviors
 4) Demonstration-Driven Locomotion: Inducing Jumps and Crouch-Walking on Flat Ground via Path Shape
 
 偏“MoE/结构化RL”（ML/robot learning）
-5) Mixture-of-Experts Policies for Path-Shape Conditioned Legged Locomotion  
-6) Gated Experts for Continuous Skill Switching from Future-Path Commands  
-7) Learning Multi-Modal Contact Behaviors from Geometry-Only Commands with Mixture-of-Experts  
+5) Mixture-of-Experts Policies for Path-Shape Conditioned Legged Locomotion
+6) Gated Experts for Continuous Skill Switching from Future-Path Commands
+7) Learning Multi-Modal Contact Behaviors from Geometry-Only Commands with Mixture-of-Experts
 8) Stabilizing Rare Skills in Legged RL via Shape-Conditioned Expert Routing
 
 偏“泛化/未见场景”（generalization/robustness）
-9) Geometry as Intent: Generalizing Legged Skills to Unseen Constraints with Path-Shape Commands  
-10) Unseen Task Execution in Legged Locomotion via Future-Path Geometry Conditioning  
-11) Commanding Beyond Training: Shape-Based Path Interfaces for Zero-Shot Skill Composition  
+9) Geometry as Intent: Generalizing Legged Skills to Unseen Constraints with Path-Shape Commands
+10) Unseen Task Execution in Legged Locomotion via Future-Path Geometry Conditioning
+11) Commanding Beyond Training: Shape-Based Path Interfaces for Zero-Shot Skill Composition
 12) From Flat-Ground Training to Ring-Jump Tests: Generalization Enabled by Path-Shape Commands
 
 偏“无yaw/无时间戳”的约束叙事（更“干净”的科学假设）
-13) Time-Free Path Commands: Learning Legged Behaviors from Arc-Length Parameterized Future Waypoints  
-14) Yaw-Free Skill Control: Inducing Turning, Jumping, and Crouching from Relative Path Geometry  
+13) Time-Free Path Commands: Learning Legged Behaviors from Arc-Length Parameterized Future Waypoints
+14) Yaw-Free Skill Control: Inducing Turning, Jumping, and Crouching from Relative Path Geometry
 15) Shape Without Time: Continuous Legged Skill Modulation from Future Waypoint Windows
 
 如果你告诉我你更想投的 venue/方向（例如 ICRA/IROS 更偏系统与实验，CoRL/RSS 更偏学习与泛化），以及机器人是四足还是人形，我可以把“核心贡献点”重排成最贴合该 venue 的三条 Contributions，并从上面题目里筛出最合适的 5 个再润色。
@@ -549,18 +549,17 @@ MoE 当然可以处理“跳跃难训、且不同技能奖励不一致”的情�
 ---
 
 ## 论文标题候选（围绕“Geometry as a Skill Selector”）
-1) Geometry as a Skill Selector: Implicit Multi-Skill Control from Local Geometric Trajectories  
-2) Geometry-Conditioned Skill Selection for Legged Locomotion with Smooth Transitions  
-3) Local Geometric Trajectories as a Unified Conditioning Variable for Multi-Skill Reinforcement Learning  
-4) Shape-Only Commands: Selecting and Blending Walking and Jumping from Future Waypoint Geometry  
-5) Skill Without Skill IDs: Geometry-Based Implicit Selection and Smooth Switching in Legged RL  
-6) Time-Free Trajectory Conditioning: Arc-Length Parameterized Geometry for Multi-Skill Locomotion  
-7) From Path Shape to Contact Strategy: Geometry-Conditioned Multi-Modal Locomotion Policies  
-8) Gated Experts from Geometry: Mixture-of-Experts Policies Conditioned on Local Path Shape  
-9) Distilling Multi-Skill Policies into Geometry-Conditioned Control with Smooth Skill Transitions  
-10) Geometry as Intent: A Unified Command Interface for Demonstration-Driven Legged Behaviors  
-11) Yaw-Free, Time-Free, Skillful: Geometry-Only Conditioning for Walking–Jumping Transitions  
+1) Geometry as a Skill Selector: Implicit Multi-Skill Control from Local Geometric Trajectories
+2) Geometry-Conditioned Skill Selection for Legged Locomotion with Smooth Transitions
+3) Local Geometric Trajectories as a Unified Conditioning Variable for Multi-Skill Reinforcement Learning
+4) Shape-Only Commands: Selecting and Blending Walking and Jumping from Future Waypoint Geometry
+5) Skill Without Skill IDs: Geometry-Based Implicit Selection and Smooth Switching in Legged RL
+6) Time-Free Trajectory Conditioning: Arc-Length Parameterized Geometry for Multi-Skill Locomotion
+7) From Path Shape to Contact Strategy: Geometry-Conditioned Multi-Modal Locomotion Policies
+8) Gated Experts from Geometry: Mixture-of-Experts Policies Conditioned on Local Path Shape
+9) Distilling Multi-Skill Policies into Geometry-Conditioned Control with Smooth Skill Transitions
+10) Geometry as Intent: A Unified Command Interface for Demonstration-Driven Legged Behaviors
+11) Yaw-Free, Time-Free, Skillful: Geometry-Only Conditioning for Walking–Jumping Transitions
 12) Receding-Horizon Geometric Commands for Implicit Skill Selection in Legged Robots
 
 如果你告诉我你更想强调哪条主线（`MoE路由可解释性` vs `蒸馏统一部署` vs `time-free/yaw-free约束`），我可以把标题再收敛成同一风格的5个“最像最终投稿版本”的选项，并顺便给每个标题匹配一句贡献点tagline。
-

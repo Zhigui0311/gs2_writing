@@ -43,7 +43,7 @@ class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):
         super().__post_init__()
 
         self.scene.num_envs = 50
-        self.scene.env_spacing = 8.0
+        self.scene.env_spacing = 12.0
 
         self.observations.policy.enable_corruption = False
         self.commands.base_path.debug_vis = True

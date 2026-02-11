@@ -69,10 +69,16 @@ class CommandsCfg:
         num_waypoints=12,
         waypoint_spacing=0.10,
         path_length_m=6.0,
-        num_path_samples=301,
-        num_dense_samples=241,
-        max_sampling_attempts=64,
-        fail_safe_use_straight_path=True,
+        arc_lut_size=33,
+        projection_anchor_count=17,
+        projection_newton_iters=2,
+        projection_eps=1.0e-6,
+        debug_path_points=121,
+        endpoint_radius_min_ratio=0.85,
+        control_radius_min_ratio=0.30,
+        control_radius_max_ratio=1.30,
+        control_delta_theta_deg_range=(70.0, 290.0),
+        path_resample_retry_limit=16,
         num_bumps=0,
         num_dips=0,
         bump_amplitude_range=(0.08, 0.20),
@@ -203,7 +209,7 @@ class CurriculumCfg:
 class LocomotionPathEnvCfg(ManagerBasedRLEnvCfg):
     """Base configuration for path-command locomotion environments."""
 
-    scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=8.0)
+    scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=12.0)
 
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

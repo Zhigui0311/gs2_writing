@@ -49,5 +49,5 @@ This repository is an Isaac Lab extension template.
 
 ## Coding Guidelines
 - If you are uncertain about the interface of IsaacLab, please use the skill `collaborating-with-gemini-cli` to read the IsaacLab source code in `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and help you find useful information.
-- You can also find many examples in the IsaacLab source code. 
+- You can also find many examples in the IsaacLab source code.
 - Never iterate over environments with Python loops (`for env_id in ...`) when computing per-env quantities. Always use PyTorch tensor-parallel operations (`batch-first` vectorization) for env-wise computation.

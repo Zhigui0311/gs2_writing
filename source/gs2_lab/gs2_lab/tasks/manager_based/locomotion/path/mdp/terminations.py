@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 def terrain_out_of_bounds(
-    env: "ManagerBasedRLEnv", asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), distance_buffer: float = 3.0
+    env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), distance_buffer: float = 3.0
 ) -> torch.Tensor:
     """Terminate when the actor moves too close to terrain boundaries."""
     if env.scene.cfg.terrain.terrain_type == "plane":

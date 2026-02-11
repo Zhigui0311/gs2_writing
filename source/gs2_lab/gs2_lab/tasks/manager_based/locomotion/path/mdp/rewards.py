@@ -20,32 +20,32 @@ if TYPE_CHECKING:
     from .commands import WindowedPathCommand
 
 
-def _get_path_term(env: "ManagerBasedRLEnv", command_name: str) -> "WindowedPathCommand":
+def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WindowedPathCommand:
     return env.command_manager.get_term(command_name)
 
 
 def track_path_progress(
-    env: "ManagerBasedRLEnv", command_name: str, clamp_max: float = 0.20, clamp_min: float = 0.0
+    env: ManagerBasedRLEnv, command_name: str, clamp_max: float = 0.20, clamp_min: float = 0.0
 ) -> torch.Tensor:
     """Reward positive progress along the generated path."""
     term = _get_path_term(env, command_name)
     return torch.clamp(term.progress_delta, min=clamp_min, max=clamp_max)
 
 
-def track_cross_track_xy_exp(env: "ManagerBasedRLEnv", std: float, command_name: str) -> torch.Tensor:
+def track_cross_track_xy_exp(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
     """Reward staying close to the path centerline in the XY plane."""
     term = _get_path_term(env, command_name)
     return torch.exp(-torch.square(term.cross_track_error_xy) / (std**2))
 
 
-def track_base_height_to_path_z_exp(env: "ManagerBasedRLEnv", std: float, command_name: str) -> torch.Tensor:
+def track_base_height_to_path_z_exp(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
     """Reward tracking the path's vertical profile."""
     term = _get_path_term(env, command_name)
     return torch.exp(-torch.square(term.height_error) / (std**2))
 
 
 def path_bump_air_time_bonus(
-    env: "ManagerBasedRLEnv",
+    env: ManagerBasedRLEnv,
     command_name: str,
     sensor_cfg: SceneEntityCfg,
     threshold: float = 0.35,

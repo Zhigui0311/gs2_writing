@@ -1,3 +1,8 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers.
 # All rights reserved.
 #
@@ -37,6 +42,7 @@ import isaacsim.core.utils.prims as prim_utils  # type: ignore
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation
+
 from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG
 
 

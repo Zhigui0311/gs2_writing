@@ -15,20 +15,8 @@ This repository is an Isaac Lab extension template.
 - `python scripts/zero_agent.py --task Template-Gs2-Lab-v0`: smoke test with zero actions.
 - `python scripts/random_agent.py --task Template-Gs2-Lab-v0`: smoke test with random actions.
 - `python scripts/rsl_rl/train.py --task Template-Gs2-Lab-v0`: start PPO training run.
-- `scripts/kb_ctx.sh "<task description>"`: generate IsaacLab KB context at `/tmp/isaaclab_ctx.md` before coding.
-- `scripts/kb_query.sh "<query>" [top_k]`: quick IsaacLab KB lookup without writing context file.
 - `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
 - `pyright source scripts`: optional static type check (basic mode).
-
-## Pre-Coding KB Workflow (Required for Code Changes)
-- Before implementing any coding task or planning task, run `scripts/kb_ctx.sh "<task description>"`.
-- Read `/tmp/isaaclab_ctx.md` and use it as implementation reference before editing project files.
-- In your coding request text, include: `先阅读 /tmp/isaaclab_ctx.md，再在当前项目实现。`
-- Default environment and retrieval policy are fixed:
-  - conda env: `lab232`
-  - `CONDA_NO_PLUGINS=true`
-  - `conda run --no-capture-output` for real-time logs
-  - retrieval: `hybrid` first, fallback to `lexical`
 
 ## Coding Style & Naming Conventions
 - Python 3.10+; use 4-space indentation and keep lines within 120 chars.
@@ -53,4 +41,4 @@ This repository is an Isaac Lab extension template.
 
 ## Language Requirement
 
-- Always talk to the user in Simplified Chinese (简体中文), and write doc, code in English. 
+- Always talk to the user in Simplified Chinese (简体中文), and write doc, code in English.

@@ -29,7 +29,7 @@ It allows you to develop in an isolated environment, outside of the core Isaac L
 
     - Listing the available tasks:
 
-        Note: It the task name changes, it may be necessary to update the search pattern `"Template-"`
+        Note: It the task name changes, it may be necessary to update the search pattern `"Gs2-"`
         (in the `scripts/list_envs.py` file) so that it can be listed.
 
         ```bash
@@ -41,7 +41,7 @@ It allows you to develop in an isolated environment, outside of the core Isaac L
 
         ```bash
         # use 'FULL_PATH_TO_isaaclab.sh|bat -p' instead of 'python' if Isaac Lab is not installed in Python venv or conda
-        python scripts/<RL_LIBRARY>/train.py --task=<TASK_NAME>
+        python scripts/rsl_rl/train.py --task=Gs2-Velocity-Rough-Unitree-Go2-v0
         ```
 
     - Running a task with dummy agents:
@@ -102,32 +102,6 @@ Then you can run pre-commit with:
 
 ```bash
 pre-commit run --all-files
-```
-
-## KB Reference Workflow
-
-Use IsaacLab local KB to gather implementation references before coding in this repository.
-
-### Prerequisites
-- Conda environment: `lab232`
-- IsaacLab path: `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab`
-- The wrapper scripts use `conda run --no-capture-output` to stream logs/progress in real time.
-
-### Minimal workflow
-1. Generate context for your coding task:
-   ```bash
-   scripts/kb_ctx.sh "your task description"
-   ```
-2. Confirm `/tmp/isaaclab_ctx.md` is generated and read it.
-3. In your coding request, add:
-   ```text
-   先阅读 /tmp/isaaclab_ctx.md，再在当前项目实现。
-   ```
-4. Start implementation in this repository.
-
-### Optional quick query
-```bash
-scripts/kb_query.sh "reward manager term pattern" 10
 ```
 
 ## Troubleshooting

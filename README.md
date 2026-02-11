@@ -104,6 +104,32 @@ Then you can run pre-commit with:
 pre-commit run --all-files
 ```
 
+## KB Reference Workflow
+
+Use IsaacLab local KB to gather implementation references before coding in this repository.
+
+### Prerequisites
+- Conda environment: `lab232`
+- IsaacLab path: `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab`
+- The wrapper scripts use `conda run --no-capture-output` to stream logs/progress in real time.
+
+### Minimal workflow
+1. Generate context for your coding task:
+   ```bash
+   scripts/kb_ctx.sh "your task description"
+   ```
+2. Confirm `/tmp/isaaclab_ctx.md` is generated and read it.
+3. In your coding request, add:
+   ```text
+   先阅读 /tmp/isaaclab_ctx.md，再在当前项目实现。
+   ```
+4. Start implementation in this repository.
+
+### Optional quick query
+```bash
+scripts/kb_query.sh "reward manager term pattern" 10
+```
+
 ## Troubleshooting
 
 ### Pylance Missing Indexing of Extensions

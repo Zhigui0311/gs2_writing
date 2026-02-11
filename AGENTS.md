@@ -12,11 +12,16 @@ This repository is an Isaac Lab extension template.
 - Use conda env `lab232`
 - `python -m pip install -e source/gs2_lab`: install package in editable mode.
 - `python scripts/list_envs.py`: list registered gym tasks from this extension.
-- `python scripts/zero_agent.py --task Template-Gs2-Lab-v0`: smoke test with zero actions.
-- `python scripts/random_agent.py --task Template-Gs2-Lab-v0`: smoke test with random actions.
-- `python scripts/rsl_rl/train.py --task Template-Gs2-Lab-v0`: start PPO training run.
+- `python scripts/zero_agent.py --task Gs2-Velocity-Flat-Unitree-Go2-v0`: smoke test with zero actions.
+- `python scripts/random_agent.py --task Gs2-Velocity-Flat-Unitree-Go2-v0`: smoke test with random actions.
+- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training run.
+- Available task IDs:
+  - `Gs2-Velocity-Flat-Unitree-Go2-v0`
+  - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
 - `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
-- `pyright source scripts`: optional static type check (basic mode).
+- `pyright source scripts`: optional static type check (configured with `typeCheckingMode = "off"` in this repo).
 
 ## Coding Style & Naming Conventions
 - Python 3.10+; use 4-space indentation and keep lines within 120 chars.
@@ -40,5 +45,9 @@ This repository is an Isaac Lab extension template.
 - Add screenshots/videos only when UI or rendered behavior changed.
 
 ## Language Requirement
-
 - Always talk to the user in Simplified Chinese (简体中文), and write doc, code in English.
+
+## Coding Guidelines
+- If you are uncertain about the interface of IsaacLab, please use the skill `collaborating-with-gemini-cli` to read the IsaacLab source code in `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and help you find useful information.
+- You can also find many examples in the IsaacLab source code. 
+- Never iterate over environments with Python loops (`for env_id in ...`) when computing per-env quantities. Always use PyTorch tensor-parallel operations (`batch-first` vectorization) for env-wise computation.

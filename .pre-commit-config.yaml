@@ -51,7 +51,14 @@ repos:
           - --license-filepath
           - .github/LICENSE_HEADER.txt
           - --use-current-year
-        exclude: "source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/"
+        exclude: "source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|^source/gs2_lab/gs2_lab/custom/|^scripts/custom/|^tests/"
+      - id: insert-license
+        files: ^(source/gs2_lab/gs2_lab/custom|scripts/custom|tests)/.*\.(py|ya?ml)$
+        args:
+          # - --remove-header    # Remove existing license headers. Useful when updating license.
+          - --license-filepath
+          - .github/LICENSE_HEADER_PROJECT.txt
+          - --use-current-year
   # Apache 2.0 license for mimic files
   - repo: https://github.com/Lucas-C/pre-commit-hooks
     rev: v1.5.5

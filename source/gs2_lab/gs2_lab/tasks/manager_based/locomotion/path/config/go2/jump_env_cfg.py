@@ -43,10 +43,10 @@ class UnitreeGo2PathJumpEnvCfg(UnitreeGo2PathWalkEnvCfg):
         self.commands.base_path.event_u_min = 0.25
         self.commands.base_path.event_u_max = 0.75
 
-        # Keep the base tracking corridors but emphasize height tracking for bump traversal.
+        # Keep positive path tracking rewards and emphasize height tracking for bump traversal.
         self.rewards.path_progress.weight = 1.0
-        self.rewards.path_cross_track.weight = -1.2
-        self.rewards.path_height.weight = -1.5
+        self.rewards.track_path_xy_exp.weight = 1.2
+        self.rewards.track_path_z_exp.weight = 1.5
 
         # Enable bump-conditioned air-time bonus for jump variants.
         self.rewards.jump_bump_air_time.weight = 0.12

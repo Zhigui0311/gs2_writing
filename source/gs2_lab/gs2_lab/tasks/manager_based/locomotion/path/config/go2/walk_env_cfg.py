@@ -10,6 +10,11 @@ from gs2_lab.tasks.manager_based.locomotion.path.path_env_cfg import LocomotionP
 # Pre-defined robot config
 from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
 
+# Curriculum schedule constants shared by path-command terms.
+CURRICULUM_NUM_STEPS_PER_ENV = 24
+CURRICULUM_STAGE_1_LEARNING_ITERATION = 1500
+CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 3000
+
 
 @configclass
 class UnitreeGo2PathWalkRewardsCfg(RewardsCfg):
@@ -41,17 +46,16 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.debug_vis = False
         self.commands.base_path.num_waypoints = 12
         self.commands.base_path.waypoint_spacing = 0.10
-        self.commands.base_path.path_length_m = 6.0
+        self.commands.base_path.endpoint_distance_range_m = (0.0, 1.0)
+        self.commands.base_path.endpoint_delta_theta_deg_range = (-10.0, 10.0)
+        self.commands.base_path.control_radius_ratio_range = (0.3, 0.7)
+        self.commands.base_path.control_delta_theta_deg_range = (-10.0, 10.0)
         self.commands.base_path.arc_lut_size = 33
         self.commands.base_path.projection_anchor_count = 17
         self.commands.base_path.projection_newton_iters = 2
         self.commands.base_path.projection_eps = 1.0e-6
         self.commands.base_path.debug_path_points = 121
         self.commands.base_path.debug_vis_env_limit = 16
-        self.commands.base_path.endpoint_radius_min_ratio = 0.85
-        self.commands.base_path.control_radius_min_ratio = 0.30
-        self.commands.base_path.control_radius_max_ratio = 1.30
-        self.commands.base_path.control_delta_theta_deg_range = (70.0, 290.0)
         self.commands.base_path.path_resample_retry_limit = 16
 
         self.commands.base_path.num_bumps = 0
@@ -64,6 +68,72 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.event_u_max = 0.75
         self.commands.base_path.event_min_separation_u = 0.15
 
+        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.5, 2.0)
+        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (1.0, 4.0)
+        
+        self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["value"] = (-45.0, 45.0)
+        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["value"] = (-70.0, 70.0)
+        
+        self.curriculum.control_radius_ratio_stage_1.params["modify_params"]["value"] = (0.25, 0.75)
+        self.curriculum.control_radius_ratio_stage_2.params["modify_params"]["value"] = (0.2, 0.80)
+        
+        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["value"] = (-25.0, 25.0)
+        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["value"] = (-45.0, 45.0)
+        
+        
+        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_1_LEARNING_ITERATION
+        )
+        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION
+        )
+        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+
+        self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_1_LEARNING_ITERATION
+        )
+        self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION
+        )
+        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+
+        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_1_LEARNING_ITERATION
+        )
+        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION
+        )
+        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+
+
+        self.curriculum.control_radius_ratio_stage_1.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_1_LEARNING_ITERATION
+        )
+        self.curriculum.control_radius_ratio_stage_1.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+        self.curriculum.control_radius_ratio_stage_2.params["modify_params"]["learning_iteration"] = (
+            CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION
+        )
+        self.curriculum.control_radius_ratio_stage_2.params["modify_params"]["num_steps_per_env"] = (
+            CURRICULUM_NUM_STEPS_PER_ENV
+        )
+
         #
         # Rewards (Go2 walk): explicitly set all weights/params here.
         #
@@ -72,13 +142,15 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.path_progress.weight = 5.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.02
 
-        self.rewards.path_cross_track.weight = -1.0
-        self.rewards.path_cross_track.params["threshold"] = 0.15
-        self.rewards.path_cross_track.params["soft_wall_scale"] = 20.0
+        self.rewards.track_path_xy_exp.weight = 0.1
+        self.rewards.track_path_xy_exp.params["std"] = 0.01
 
-        self.rewards.path_height.weight = -1.0
-        self.rewards.path_height.params["threshold"] = 0.05
-        self.rewards.path_height.params["soft_wall_scale"] = 20.0
+        self.rewards.track_path_z_exp.weight = 0.1
+        self.rewards.track_path_z_exp.params["std"] = 0.01
+
+        self.rewards.start_tangent_vel_align.weight = 1.0
+        self.rewards.start_tangent_vel_align.params["num_fit_points"] = 4
+        self.rewards.start_tangent_vel_align.params["min_speed"] = 0.10
 
         # -- regularization / style
         self.rewards.flat_orientation_l2.weight = -2.5
@@ -97,9 +169,9 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.feet_slide.params["asset_cfg"] = SceneEntityCfg("robot", body_names=".*_foot")
 
-        self.rewards.feet_air_time.weight = 0.25
-        self.rewards.feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
-        self.rewards.feet_air_time.params["threshold"] = 0.5
+        # self.rewards.feet_air_time.weight = 0.25
+        # self.rewards.feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
+        # self.rewards.feet_air_time.params["threshold"] = 0.5
 
         #
         # Terminations (Go2 walk): explicitly set termination params here.

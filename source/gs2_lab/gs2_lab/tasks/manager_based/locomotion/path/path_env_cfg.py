@@ -8,6 +8,7 @@ from dataclasses import MISSING
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -22,6 +23,21 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.noise import AdditiveUniformNoiseCfg as Unoise
 
 import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
+
+
+def _set_value_after_learning_iteration(
+    env,
+    env_ids,
+    data,
+    value,
+    learning_iteration: int,
+    num_steps_per_env: int,
+):
+    del env_ids, data
+    num_steps = learning_iteration * num_steps_per_env
+    if env.common_step_counter > num_steps:
+        return value
+    return mdp.modify_term_cfg.NO_CHANGE
 
 
 @configclass
@@ -71,17 +87,16 @@ class CommandsCfg:
         debug_vis=MISSING,
         num_waypoints=MISSING,
         waypoint_spacing=MISSING,
-        path_length_m=MISSING,
+        endpoint_distance_range_m=MISSING,
+        endpoint_delta_theta_deg_range=MISSING,
+        control_radius_ratio_range=MISSING,
+        control_delta_theta_deg_range=MISSING,
         arc_lut_size=MISSING,
         projection_anchor_count=MISSING,
         projection_newton_iters=MISSING,
         projection_eps=MISSING,
         debug_path_points=MISSING,
         debug_vis_env_limit=MISSING,
-        endpoint_radius_min_ratio=MISSING,
-        control_radius_min_ratio=MISSING,
-        control_radius_max_ratio=MISSING,
-        control_delta_theta_deg_range=MISSING,
         path_resample_retry_limit=MISSING,
         num_bumps=MISSING,
         num_dips=MISSING,
@@ -170,16 +185,21 @@ class RewardsCfg:
         params={"command_name": "base_path", "delta_s_scale": MISSING},
     )
 
-    # Penalize tracking errors with a corridor and a soft wall.
-    path_cross_track = RewTerm(
-        func=mdp.path_error_corridor_soft_wall_penalty,
-        weight=-1.0,
-        params={"command_name": "base_path", "error_key": "xy", "threshold": MISSING, "soft_wall_scale": MISSING},
+    # Reward path-tracking accuracy with bounded positive terms.
+    track_path_xy_exp = RewTerm(
+        func=mdp.track_path_xy_exp,
+        weight=MISSING,
+        params={"command_name": "base_path", "std": MISSING},
     )
-    path_height = RewTerm(
-        func=mdp.path_error_corridor_soft_wall_penalty,
-        weight=-1.0,
-        params={"command_name": "base_path", "error_key": "z_abs", "threshold": MISSING, "soft_wall_scale": MISSING},
+    track_path_z_exp = RewTerm(
+        func=mdp.track_path_z_abs_exp,
+        weight=MISSING,
+        params={"command_name": "base_path", "std": MISSING},
+    )
+    start_tangent_vel_align = RewTerm(
+        func=mdp.align_start_tangent_with_base_vel_xy,
+        weight=MISSING,
+        params={"command_name": "base_path", "num_fit_points": MISSING, "min_speed": MISSING},
     )
 
     #
@@ -206,16 +226,16 @@ class RewardsCfg:
         },
     )
 
-    # Reward taking steps (encourage foot lift) using the contact sensor air-time signal.
-    feet_air_time = RewTerm(
-        func=mdp.feet_air_time,
-        weight=0.125,
-        params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
-            "command_name": "base_path",
-            "threshold": MISSING,
-        },
-    )
+    # # Reward taking steps (encourage foot lift) using the contact sensor air-time signal.
+    # feet_air_time = RewTerm(
+    #     func=mdp.feet_air_time,
+    #     weight=0.125,
+    #     params={
+    #         "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
+    #         "command_name": "base_path",
+    #         "threshold": MISSING,
+    #     },
+    # )
 
 
 @configclass
@@ -239,9 +259,85 @@ class TerminationsCfg:
 
 @configclass
 class CurriculumCfg:
-    """Curriculum terms for the MDP."""
+    """Curriculum terms for the MDP.
 
-    pass
+    The relationship between ``num_steps`` and ``Learning Iteration`` is as follows:
+
+    .. math::
+        \\text{num\\_steps} = \\text{Learning Iteration} \\times \\text{num\\_steps\\_per\\_env}
+
+    Where:
+        * ``num_steps`` (Curriculum): The total number of ``step()`` operations (physics/decimation steps) executed by the environment.
+          This corresponds to the ``common_step_counter`` in the Isaac Lab environment.
+        * ``Learning Iteration``: A complete "sampling + update" cycle of the PPO algorithm.
+        * ``num_steps_per_env``: The number of steps the environment runs consecutively to collect data in each iteration.
+          In the configuration (e.g. ``rsl_rl_ppo_cfg.py``), this value defaults to 24.
+    """
+
+    endpoint_distance_stage_1 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.endpoint_distance_range_m",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    endpoint_distance_stage_2 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.endpoint_distance_range_m",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    endpoint_delta_theta_stage_1 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.endpoint_delta_theta_deg_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    endpoint_delta_theta_stage_2 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.endpoint_delta_theta_deg_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    control_delta_theta_stage_1 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.control_delta_theta_deg_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    control_delta_theta_stage_2 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.control_delta_theta_deg_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    control_radius_ratio_stage_1 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.control_radius_ratio_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
+    control_radius_ratio_stage_2 = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": "commands.base_path.control_radius_ratio_range",
+            "modify_fn": _set_value_after_learning_iteration,
+            "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
+        },
+    )
 
 
 @configclass

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -39,43 +39,64 @@ def path_progress_tanh(env: ManagerBasedRLEnv, command_name: str, delta_s_scale:
     return torch.tanh(delta_s / delta_s_scale)
 
 
-def path_error_corridor_soft_wall_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    error_key: Literal["xy", "z_abs"],
-    threshold: float,
-    soft_wall_scale: float = 20.0,
-) -> torch.Tensor:
-    """Penalty for path-tracking errors with a corridor and a soft wall.
-
-    This function returns a positive penalty (shape: (num_envs,)).
-    Configure it with a negative reward weight in the environment config.
-
-    The shaping has two parts:
-    - Mild continuous penalty inside the corridor: (e / threshold)^2
-    - Stronger penalty outside the corridor (soft wall): soft_wall_scale * (max(0, e - threshold) / threshold)^2
-    """
-    if threshold <= 0.0:
-        raise ValueError(f"Expected threshold > 0.0, got {threshold}.")
-    if soft_wall_scale < 0.0:
-        raise ValueError(f"Expected soft_wall_scale >= 0.0, got {soft_wall_scale}.")
+def track_path_xy_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+    """Reward XY cross-track accuracy with an exponential kernel."""
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
 
     term = _get_path_term(env, command_name)
+    error = term.cross_track_error_xy
+    return torch.exp(-torch.square(error / std))
 
-    if error_key == "xy":
-        # Cross-track error in meters (shape: (num_envs,)).
-        error = term.cross_track_error_xy
-    elif error_key == "z_abs":
-        # Absolute height tracking error in meters (shape: (num_envs,)).
-        error = term.height_error.abs()
-    else:
-        raise ValueError(f"Unknown error_key '{error_key}'. Expected 'xy' or 'z_abs'.")
 
-    # Normalize by the corridor threshold to make the shaping easier to tune across tasks.
-    error_in = error / threshold
-    excess = torch.clamp(error - threshold, min=0.0) / threshold
+def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+    """Reward absolute Z-height tracking accuracy with an exponential kernel."""
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
 
-    return torch.square(error_in) + soft_wall_scale * torch.square(excess)
+    term = _get_path_term(env, command_name)
+    error = term.height_error.abs()
+    return torch.exp(-torch.square(error / std))
+
+
+def align_start_tangent_with_base_vel_xy(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    num_fit_points: int = 4,
+    min_speed: float = 0.10,
+) -> torch.Tensor:
+    """Reward alignment between start-segment path tangent and base velocity direction in world XY."""
+    if num_fit_points < 2:
+        raise ValueError(f"Expected num_fit_points >= 2, got {num_fit_points}.")
+    if min_speed <= 0.0:
+        raise ValueError(f"Expected min_speed > 0.0, got {min_speed}.")
+
+    term = _get_path_term(env, command_name)
+    num_waypoints = term.window_points_w.shape[1]
+    if num_fit_points > num_waypoints:
+        raise ValueError(
+            f"Expected num_fit_points <= available waypoints ({num_waypoints}), got {num_fit_points}."
+        )
+
+    points_xy = term.window_points_w[:, :num_fit_points, :2]
+    tangent_xy = points_xy[:, -1, :] - points_xy[:, 0, :]
+    tangent_norm = torch.linalg.norm(tangent_xy, dim=1)
+
+    asset = env.scene["robot"]
+    vel_xy = asset.data.root_lin_vel_w[:, :2]
+    speed = torch.linalg.norm(vel_xy, dim=1)
+
+    eps = 1.0e-6
+    tangent_hat = tangent_xy / tangent_norm.unsqueeze(1).clamp_min(eps)
+    vel_hat = vel_xy / speed.unsqueeze(1).clamp_min(eps)
+
+    cosine = torch.sum(tangent_hat * vel_hat, dim=1)
+    reward = torch.clamp(cosine, min=0.0, max=1.0)
+
+    valid_tangent = tangent_norm > eps
+    valid_speed = speed >= min_speed
+    valid_mask = torch.logical_and(valid_tangent, valid_speed)
+    return reward * valid_mask.to(reward.dtype)
 
 
 def path_bump_air_time_bonus(
@@ -108,4 +129,3 @@ def path_bump_air_time_bonus(
 
     reward = torch.sum(torch.clamp(last_air_time - threshold, min=0.0) * first_contact, dim=1)
     return reward * active_mask.to(reward.dtype)
-

@@ -20,7 +20,7 @@ from isaaclab.managers import CommandTerm, CommandTermCfg
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.markers.visualization_markers import VisualizationMarkersCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.math import quat_apply_inverse, yaw_quat
+from isaaclab.utils.math import euler_xyz_from_quat, quat_apply_inverse, yaw_quat
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -144,8 +144,6 @@ class WindowedPathCommand(CommandTerm):
 
         if self.cfg.num_waypoints < 2:
             raise ValueError(f"Expected num_waypoints >= 2, got {self.cfg.num_waypoints}.")
-        if self.cfg.path_length_m <= 0.0:
-            raise ValueError(f"Expected path_length_m > 0, got {self.cfg.path_length_m}.")
         if self.cfg.arc_lut_size < 4:
             raise ValueError(f"Expected arc_lut_size >= 4, got {self.cfg.arc_lut_size}.")
         if self.cfg.projection_anchor_count < 2:
@@ -163,20 +161,29 @@ class WindowedPathCommand(CommandTerm):
             )
         if self.cfg.path_resample_retry_limit < 1:
             raise ValueError(f"Expected path_resample_retry_limit >= 1, got {self.cfg.path_resample_retry_limit}.")
-        if not (0.0 < self.cfg.endpoint_radius_min_ratio <= 1.0):
-            raise ValueError(f"Expected endpoint_radius_min_ratio in (0, 1], got {self.cfg.endpoint_radius_min_ratio}.")
-        if self.cfg.control_radius_min_ratio <= 0.0 or self.cfg.control_radius_max_ratio <= 0.0:
-            raise ValueError("Expected control radius ratios > 0.")
-        if self.cfg.control_radius_min_ratio > self.cfg.control_radius_max_ratio:
+        endpoint_dist_min, endpoint_dist_max = self.cfg.endpoint_distance_range_m
+        if endpoint_dist_min < 0.0 or endpoint_dist_min > endpoint_dist_max:
             raise ValueError(
-                "Expected control_radius_min_ratio <= control_radius_max_ratio, got "
-                f"({self.cfg.control_radius_min_ratio}, {self.cfg.control_radius_max_ratio})."
+                "Expected endpoint_distance_range_m to satisfy 0 <= min <= max, got "
+                f"{self.cfg.endpoint_distance_range_m}."
             )
-        theta_min, theta_max = self.cfg.control_delta_theta_deg_range
-        if not (0.0 <= theta_min < theta_max <= 360.0):
+        endpoint_theta_min, endpoint_theta_max = self.cfg.endpoint_delta_theta_deg_range
+        if endpoint_theta_min >= endpoint_theta_max:
             raise ValueError(
-                "Expected control_delta_theta_deg_range to satisfy 0 <= min < max <= 360, got "
+                "Expected endpoint_delta_theta_deg_range to satisfy min < max, got "
+                f"{self.cfg.endpoint_delta_theta_deg_range}."
+            )
+        control_theta_min, control_theta_max = self.cfg.control_delta_theta_deg_range
+        if control_theta_min >= control_theta_max:
+            raise ValueError(
+                "Expected control_delta_theta_deg_range to satisfy min < max, got "
                 f"{self.cfg.control_delta_theta_deg_range}."
+            )
+        control_ratio_min, control_ratio_max = self.cfg.control_radius_ratio_range
+        if control_ratio_min <= 0.0 or control_ratio_min > control_ratio_max:
+            raise ValueError(
+                "Expected control_radius_ratio_range to satisfy 0 < min <= max, got "
+                f"{self.cfg.control_radius_ratio_range}."
             )
         if not (0.0 <= self.cfg.event_u_min < self.cfg.event_u_max <= 1.0):
             raise ValueError(
@@ -205,13 +212,10 @@ class WindowedPathCommand(CommandTerm):
         self._arc_u_1d = torch.linspace(0.0, 1.0, self.cfg.arc_lut_size, device=self.device)
         self._anchor_u_1d = torch.linspace(0.0, 1.0, self.cfg.projection_anchor_count, device=self.device)
         self._debug_u_1d = torch.linspace(0.0, 1.0, self.cfg.debug_path_points, device=self.device)
-        self._control_delta_theta_min = math.radians(theta_min)
-        self._control_delta_theta_max = math.radians(theta_max)
 
         self._sampling_half_extent_xy = self._compute_sampling_half_extent_xy()
         self._sampling_min_xy = -self._sampling_half_extent_xy
         self._sampling_max_xy = self._sampling_half_extent_xy
-        self._sampling_min_radius = float(torch.min(self._sampling_half_extent_xy).item())
 
         self.command_buffer = torch.zeros(self.num_envs, self.cfg.num_waypoints * 3, device=self.device)
 
@@ -224,7 +228,7 @@ class WindowedPathCommand(CommandTerm):
         self._bezier_p2_xy = torch.zeros(self.num_envs, 2, device=self.device)
 
         self._arc_s_lut = torch.zeros(self.num_envs, self.cfg.arc_lut_size, device=self.device)
-        self.path_len = torch.full((self.num_envs,), self.cfg.path_length_m, device=self.device)
+        self.path_len = torch.zeros(self.num_envs, device=self.device)
 
         self.u_curr = torch.zeros(self.num_envs, device=self.device)
         self.s_curr = torch.zeros(self.num_envs, device=self.device)
@@ -258,7 +262,7 @@ class WindowedPathCommand(CommandTerm):
         msg += f"\tCommand dimension: {tuple(self.command.shape[1:])}\n"
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}\n"
         msg += f"\tWaypoints: {self.cfg.num_waypoints}, spacing: {self.cfg.waypoint_spacing} m\n"
-        msg += f"\tMinimum path length threshold: {self.cfg.path_length_m} m\n"
+        msg += f"\tEndpoint distance range: {self.cfg.endpoint_distance_range_m} m\n"
         msg += f"\tSampling half extents xy: {tuple(self._sampling_half_extent_xy.tolist())}"
         return msg
 
@@ -280,6 +284,8 @@ class WindowedPathCommand(CommandTerm):
         start_pos_w = self.robot.data.root_pos_w[env_ids_tensor, :3].clone()
         start_pos_e = start_pos_w - env_origins
         start_xy = start_pos_e[:, :2]
+        start_quat_w = self.robot.data.root_quat_w[env_ids_tensor]
+        _, _, start_yaw = euler_xyz_from_quat(start_quat_w)
 
         rules = self.rule_provider.sample(self._env, env_ids_tensor)
         signed_amp = rules["signed_amplitudes"]
@@ -288,9 +294,9 @@ class WindowedPathCommand(CommandTerm):
         num_events = rules["num_events"]
 
         num_envs = env_ids_tensor.numel()
-        control_xy, end_xy = self._sample_box_polar_points_batch(num_envs)
+        control_xy, end_xy = self._sample_path_control_and_end_points_batch(start_xy, start_yaw)
         s_lut, path_len = self._build_arc_length_lut_batch(start_xy, control_xy, end_xy)
-        valid = torch.isfinite(path_len) & (path_len >= self.cfg.path_length_m)
+        valid = self._is_valid_sample(control_xy, end_xy, path_len)
 
         local_retries = torch.zeros(num_envs, device=self.device)
         # Iterate to retry path sampling for invalid paths
@@ -301,7 +307,7 @@ class WindowedPathCommand(CommandTerm):
                 break
 
             # Resample control and end points for invalid paths
-            control_new, end_new = self._sample_box_polar_points_batch(int(bad_mask.sum().item()))
+            control_new, end_new = self._sample_path_control_and_end_points_batch(start_xy[bad_mask], start_yaw[bad_mask])
             control_xy[bad_mask] = control_new
             end_xy[bad_mask] = end_new
 
@@ -310,17 +316,16 @@ class WindowedPathCommand(CommandTerm):
             s_lut[bad_mask] = s_lut_new
             path_len[bad_mask] = path_len_new
             # Re-evaluate validity of these paths
-            valid[bad_mask] = torch.isfinite(path_len_new) & (path_len_new >= self.cfg.path_length_m)
+            valid[bad_mask] = self._is_valid_sample(control_new, end_new, path_len_new)
             # Increment retry count for environments that were resampled
             local_retries[bad_mask] += 1.0
 
         # Raise error if any path remains invalid after all retries
         if not torch.all(valid):
             failed = int((~valid).sum().item())
-            min_len = float(torch.min(path_len).item())
             raise RuntimeError(
-                "Failed to sample valid Bezier path lengths after retries. "
-                f"failed_envs={failed}, min_length={min_len:.3f}, threshold={self.cfg.path_length_m:.3f}, "
+                "Failed to sample control/end points within region after retries. "
+                f"failed_envs={failed}, "
                 f"retry_limit={self.cfg.path_resample_retry_limit}."
             )
 
@@ -537,58 +542,54 @@ class WindowedPathCommand(CommandTerm):
             raise ValueError(f"Expected positive terrain region size, got {tuple(size_xy.tolist())}.")
         return 0.5 * size_xy
 
-    def _sample_box_polar_points_batch(self, num_envs: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def _sample_path_control_and_end_points_batch(
+        self, start_xy: torch.Tensor, start_yaw: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        num_envs = start_xy.shape[0]
         if num_envs == 0:
             return torch.zeros(0, 2, device=self.device), torch.zeros(0, 2, device=self.device)
 
-        theta_end = torch.empty(num_envs, device=self.device).uniform_(0.0, 2.0 * math.pi)
-        r_end_max = self._polar_radius_max(theta_end)
-        # Use per-angle adaptive lower bound to avoid extra rejection loops.
-        r_end_min = self.cfg.endpoint_radius_min_ratio * r_end_max
-        r_end = r_end_min + torch.rand(num_envs, device=self.device) * (r_end_max - r_end_min)
-        end_xy = torch.stack([r_end * torch.cos(theta_end), r_end * torch.sin(theta_end)], dim=1)
+        endpoint_dist_min, endpoint_dist_max = self.cfg.endpoint_distance_range_m
+        endpoint_dist = torch.empty(num_envs, device=self.device).uniform_(endpoint_dist_min, endpoint_dist_max)
+        endpoint_dist = torch.clamp(endpoint_dist, min=1.0e-4)
 
-        delta_theta = torch.empty(num_envs, device=self.device).uniform_(
-            self._control_delta_theta_min,
-            self._control_delta_theta_max,
+        endpoint_theta_min, endpoint_theta_max = self.cfg.endpoint_delta_theta_deg_range
+        endpoint_delta_theta = torch.empty(num_envs, device=self.device).uniform_(
+            math.radians(endpoint_theta_min), math.radians(endpoint_theta_max)
         )
-        theta_ctrl = theta_end + delta_theta
+        endpoint_theta = start_yaw + endpoint_delta_theta
+        endpoint_offset = torch.stack([torch.cos(endpoint_theta), torch.sin(endpoint_theta)], dim=1) * endpoint_dist.unsqueeze(
+            1
+        )
+        end_xy = start_xy + endpoint_offset
 
-        r_ctrl_box_max = self._polar_radius_max(theta_ctrl)
-        lo_ratio = min(max(self.cfg.control_radius_min_ratio, 0.0), 1.0)
-        hi_ratio = min(max(self.cfg.control_radius_max_ratio, 0.0), 1.0)
-        r_ctrl_lo = lo_ratio * r_ctrl_box_max
-        r_ctrl_hi = hi_ratio * r_ctrl_box_max
-        r_ctrl_lo = torch.minimum(r_ctrl_lo, r_ctrl_hi)
-        r_ctrl = r_ctrl_lo + torch.rand(num_envs, device=self.device) * (r_ctrl_hi - r_ctrl_lo)
+        line_theta = torch.atan2(endpoint_offset[:, 1], endpoint_offset[:, 0])
+        control_theta_min, control_theta_max = self.cfg.control_delta_theta_deg_range
+        control_delta_theta = torch.empty(num_envs, device=self.device).uniform_(
+            math.radians(control_theta_min), math.radians(control_theta_max)
+        )
+        control_theta = line_theta + control_delta_theta
 
-        control_xy = torch.stack([r_ctrl * torch.cos(theta_ctrl), r_ctrl * torch.sin(theta_ctrl)], dim=1)
+        control_ratio_min, control_ratio_max = self.cfg.control_radius_ratio_range
+        control_ratio = torch.empty(num_envs, device=self.device).uniform_(control_ratio_min, control_ratio_max)
+        control_radius = control_ratio * torch.linalg.norm(endpoint_offset, dim=1)
+        control_offset = torch.stack([torch.cos(control_theta), torch.sin(control_theta)], dim=1) * control_radius.unsqueeze(
+            1
+        )
+        control_xy = start_xy + control_offset
+
         return control_xy, end_xy
 
-    def _polar_radius_max(self, theta: torch.Tensor) -> torch.Tensor:
-        """Computes the maximum radius from origin to the rectangular boundary at angle theta.
+    def _points_in_sampling_region(self, points_xy: torch.Tensor) -> torch.Tensor:
+        lower = points_xy >= self._sampling_min_xy.unsqueeze(0)
+        upper = points_xy <= self._sampling_max_xy.unsqueeze(0)
+        return torch.all(torch.logical_and(lower, upper), dim=1)
 
-        This calculates the distance from (0,0) to the intersection point with the axis-aligned
-        bounding box defined by `self._sampling_half_extent_xy`.
-
-        Args:
-            theta: The polar angle in radians.
-
-        Returns:
-            The maximum radius r such that (r*cos(theta), r*sin(theta)) is on the boundary.
-        """
-        hx = self._sampling_half_extent_xy[0]
-        hy = self._sampling_half_extent_xy[1]
-
-        # We want r such that |r * cos(theta)| <= hx  AND  |r * sin(theta)| <= hy.
-        # This implies r <= hx / |cos(theta)|  AND  r <= hy / |sin(theta)|.
-        # So r_max = min(hx / |cos(theta)|, hy / |sin(theta)|).
-        # To avoid division by zero and simplify tensor ops, we calculate the inverse:
-        # 1/r_max = max(|cos(theta)| / hx, |sin(theta)| / hy).
-        denom = torch.maximum(torch.abs(torch.cos(theta)) / hx, torch.abs(torch.sin(theta)) / hy)
-
-        # Invert back to get radius, clamping denominator to avoid division by zero.
-        return 1.0 / torch.clamp(denom, min=1.0e-8)
+    def _is_valid_sample(self, control_xy: torch.Tensor, end_xy: torch.Tensor, path_len: torch.Tensor) -> torch.Tensor:
+        control_in_bounds = self._points_in_sampling_region(control_xy)
+        end_in_bounds = self._points_in_sampling_region(end_xy)
+        points_finite = torch.logical_and(torch.isfinite(control_xy).all(dim=1), torch.isfinite(end_xy).all(dim=1))
+        return torch.logical_and(torch.logical_and(control_in_bounds, end_in_bounds), torch.logical_and(points_finite, torch.isfinite(path_len)))
 
     def _build_arc_length_lut_batch(
         self,
@@ -965,11 +966,6 @@ class WindowedPathCommandCfg(CommandTermCfg):
     waypoint_spacing: float = 0.10
     """Spacing between consecutive waypoints in meters."""
 
-    # Minimum acceptable path length threshold used in resampling checks.
-    path_length_m: float = 6.0
-    """Minimum required length of the generated Bezier path in meters.
-    Paths shorter than this will be re-sampled."""
-
     arc_lut_size: int = 33
     """Size of the arc-length look-up table. Larger values increase precision but also memory."""
     projection_anchor_count: int = 17
@@ -984,14 +980,14 @@ class WindowedPathCommandCfg(CommandTermCfg):
     """Number of environments to visualize in debug mode.
     Set to -1 to visualize all environments."""
 
-    endpoint_radius_min_ratio: float = 0.85
-    """Minimum radial distance ratio for the path's endpoint relative to terrain bounds."""
-    control_radius_min_ratio: float = 0.30
-    """Minimum radial distance ratio for the path's control point."""
-    control_radius_max_ratio: float = 1.30
-    """Maximum radial distance ratio for the path's control point."""
-    control_delta_theta_deg_range: tuple[float, float] = (70.0, 290.0)
-    """Range [min, max] for the angular difference (in degrees) between the endpoint and control point."""
+    endpoint_distance_range_m: tuple[float, float] = (0.0, 1.0)
+    """Range [min, max] in meters for endpoint distance relative to start position."""
+    endpoint_delta_theta_deg_range: tuple[float, float] = (-20.0, 20.0)
+    """Range [min, max] in degrees for endpoint heading offset relative to robot yaw at reset."""
+    control_delta_theta_deg_range: tuple[float, float] = (-10.0, 10.0)
+    """Range [min, max] in degrees for control heading offset relative to the start->end direction."""
+    control_radius_ratio_range: tuple[float, float] = (0.85, 1.05)
+    """Range [min, max] for control-point distance ratio: |start->control| = ratio * |start->end|."""
     path_resample_retry_limit: int = 16
     """Maximum number of attempts to re-sample a valid path if initial sampling fails."""
 

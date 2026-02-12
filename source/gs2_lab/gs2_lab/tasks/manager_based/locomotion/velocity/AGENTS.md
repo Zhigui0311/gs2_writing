@@ -1,0 +1,39 @@
+# Repository Guidelines
+
+## Project Structure & Module Organization
+This repository is an Isaac Lab extension template for velocity locomotion tasks.
+- `source/gs2_lab/gs2_lab/`: main Python package (task registration, environment configs, MDP logic, and agent configs).
+- `source/gs2_lab/config/extension.toml`: extension metadata.
+- `source/gs2_lab/docs/`: documentation and changelog.
+- `scripts/`: runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
+- `pyproject.toml`, `.pre-commit-config.yaml`: formatting, linting, and type-check settings.
+
+## Build, Test, and Development Commands
+Use conda env `lab232`.
+- `python -m pip install -e source/gs2_lab`: install extension in editable mode.
+- `python scripts/list_envs.py`: verify task registration.
+- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
+- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
+- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: run PPO training sanity check.
+- For velocity smoke tests, common task IDs are `Gs2-Velocity-Flat-Unitree-Go2-v0` and `Gs2-Velocity-Rough-Unitree-Go2-v0`.
+- `pre-commit run --all-files`: run Ruff, formatters, codespell, and hygiene checks.
+
+## Coding Style & Naming Conventions
+- Python 3.10+, 4-space indentation, max line length 120.
+- Run `ruff check --fix .` and `ruff format .` before opening a PR.
+- Naming: `snake_case` for functions/modules, `PascalCase` for classes.
+- Keep config class suffixes explicit (for example, `Gs2LabEnvCfg`, `PPORunnerCfg`).
+- Keep task IDs and entry points aligned with `gym.register(...)` in task `__init__.py`.
+
+## Testing Guidelines
+There is no dedicated `tests/` suite yet; use script-based validation.
+- Run `list_envs.py`, `zero_agent.py`, and `random_agent.py` for registration and stepping checks.
+- Keep `--num_envs` small (for example, `8`) for fast iteration.
+- Run only one Isaac Lab command at a time to avoid GPU contention.
+- For RL changes, run a short training pass and confirm logs under `logs/rsl_rl/...`.
+
+## Commit & Pull Request Guidelines
+- Use concise imperative commit subjects (for example, `Add terrain friction reward`).
+- Keep commits scoped by concern (env config, MDP logic, training script, tooling).
+- PRs should explain what changed and why, list exact validation commands, and link issues when available.
+- Include screenshots/videos only when rendered behavior or UI output changes.

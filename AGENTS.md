@@ -2,24 +2,29 @@
 
 ## Project Structure & Module Organization
 This repository is an Isaac Lab extension template.
-- `source/gs2_lab/gs2_lab/`: main Python package (task registration, environment config, MDP logic, agent configs).
+- `source/gs2_lab/gs2_lab/`: Main Python package (task registration, environment config, MDP logic, and agent configs).
 - `source/gs2_lab/config/extension.toml`: extension metadata.
-- `source/gs2_lab/docs/`: project docs/changelog.
-- `scripts/`: runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
-- `pyproject.toml` and `.pre-commit-config.yaml`: lint/format/type-check policy.
+- `source/gs2_lab/docs/`: Project docs and changelog.
+- `scripts/`: Runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
+- `pyproject.toml` and `.pre-commit-config.yaml`: Lint/format/type-check settings.
 
 ## Build, Test, and Development Commands
-- Use conda env `lab232`
+- Use conda env `lab232`.
 - `python -m pip install -e source/gs2_lab`: install package in editable mode.
 - `python scripts/list_envs.py`: list registered gym tasks from this extension.
-- `python scripts/zero_agent.py --task Gs2-Velocity-Flat-Unitree-Go2-v0`: smoke test with zero actions.
-- `python scripts/random_agent.py --task Gs2-Velocity-Flat-Unitree-Go2-v0`: smoke test with random actions.
+- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
+- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
 - `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training run.
-- Available task IDs:
+- Example task IDs:
   - `Gs2-Velocity-Flat-Unitree-Go2-v0`
   - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
   - `Gs2-Velocity-Rough-Unitree-Go2-v0`
   - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Flat-Unitree-Go2-v0`
+  - `Gs2-Path-Flat-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Walk-Unitree-Go2-v0`
+  - `Gs2-Path-Jump-Unitree-Go2-v0`
+- For the complete and current task list, run `python scripts/list_envs.py`.
 - `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
 - `pyright source scripts`: optional static type check (configured with `typeCheckingMode = "off"` in this repo).
 
@@ -31,8 +36,9 @@ This repository is an Isaac Lab extension template.
 
 ## Testing Guidelines
 - There is no dedicated `tests/` suite yet; use script-based smoke tests as the baseline.
-- Validate environment registration and stepping with:
-  `list_envs.py`, `zero_agent.py`, and `random_agent.py`.
+- Validate environment registration and stepping with `list_envs.py`, `zero_agent.py`, and `random_agent.py`.
+- For Isaac Lab script-based validation, keep `num_envs` small (for example, `--num_envs 8`) for quick iteration.
+- Run only one Isaac Lab command at a time to avoid GPU contention.
 - For RL changes, run a short training sanity check and confirm logs are written under `logs/rsl_rl/...`.
 - If you add unit tests, place them under `tests/` and use `pytest`.
 
@@ -45,9 +51,14 @@ This repository is an Isaac Lab extension template.
 - Add screenshots/videos only when UI or rendered behavior changed.
 
 ## Language Requirement
-- Always talk to the user in Simplified Chinese (简体中文), and write doc, code in English.
+- Before every reply, start with `哈基米`.
+- Always communicate with the user in Simplified Chinese (简体中文).
+- Write documentation and code in English.
 
 ## Coding Guidelines
-- If you are uncertain about the interface of IsaacLab, please use the skill `collaborating-with-gemini-cli` to read the IsaacLab source code in `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and help you find useful information.
-- You can also find many examples in the IsaacLab source code.
-- Never iterate over environments with Python loops (`for env_id in ...`) when computing per-env quantities. Always use PyTorch tensor-parallel operations (`batch-first` vectorization) for env-wise computation.
+- If a code design decision is uncertain, ask the user first instead of making the decision unilaterally.
+- Do not add extra compatibility-oriented code unless the user explicitly requests compatibility support.
+- If you are uncertain about an Isaac Lab interface, use the `collaborating-with-gemini-cli` skill to inspect `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and gather relevant references.
+- You can also find many implementation examples directly in the Isaac Lab source tree.
+- Never iterate over environments with Python loops (for example, `for env_id in ...`) when computing per-env quantities.
+- Always use PyTorch tensor-parallel operations (batch-first vectorization) for per-environment computation.

@@ -156,6 +156,11 @@ class WindowedPathCommand(CommandTerm):
             raise ValueError(f"Expected projection_eps > 0, got {self.cfg.projection_eps}.")
         if self.cfg.debug_path_points < 2:
             raise ValueError(f"Expected debug_path_points >= 2, got {self.cfg.debug_path_points}.")
+        if self.cfg.debug_vis_env_limit == 0 or self.cfg.debug_vis_env_limit < -1:
+            raise ValueError(
+                "Expected debug_vis_env_limit to be -1 (all envs) or a positive integer, got "
+                f"{self.cfg.debug_vis_env_limit}."
+            )
         if self.cfg.path_resample_retry_limit < 1:
             raise ValueError(f"Expected path_resample_retry_limit >= 1, got {self.cfg.path_resample_retry_limit}.")
         if not (0.0 < self.cfg.endpoint_radius_min_ratio <= 1.0):
@@ -179,6 +184,20 @@ class WindowedPathCommand(CommandTerm):
             )
         if self.cfg.num_bumps < 0 or self.cfg.num_dips < 0:
             raise ValueError("Expected num_bumps and num_dips to be non-negative.")
+        height_min, height_max = self.cfg.path_base_height_range
+        if not (math.isfinite(height_min) and math.isfinite(height_max)):
+            raise ValueError(
+                f"Expected finite values in path_base_height_range, got {self.cfg.path_base_height_range}."
+            )
+        if height_min > height_max:
+            raise ValueError(
+                f"Expected path_base_height_range to satisfy min <= max, got {self.cfg.path_base_height_range}."
+            )
+        if height_min <= 0.0:
+            raise ValueError(
+                "Expected path_base_height_range min > 0.0 to avoid ground-penetrating defaults, got "
+                f"{self.cfg.path_base_height_range}."
+            )
 
         self._window_offsets_s = (
             torch.arange(self.cfg.num_waypoints, device=self.device, dtype=torch.float) * self.cfg.waypoint_spacing
@@ -312,17 +331,25 @@ class WindowedPathCommand(CommandTerm):
         self._arc_s_lut[env_ids_tensor] = s_lut
         self.path_len[env_ids_tensor] = path_len
 
-        self._path_z0[env_ids_tensor] = start_pos_e[:, 2]
+        is_reset_resample = self.command_counter[env_ids_tensor] == 0
+        if torch.any(is_reset_resample):
+            reset_env_ids = env_ids_tensor[is_reset_resample]
+            num_reset_envs = int(is_reset_resample.sum().item())
+            self._path_z0[reset_env_ids] = torch.empty(num_reset_envs, device=self.device).uniform_(
+                *self.cfg.path_base_height_range
+            )
         self._z_signed_amplitudes[env_ids_tensor] = signed_amp
         self._z_event_centers[env_ids_tensor] = centers
         self._z_event_lengths[env_ids_tensor] = lengths
         self._z_num_events[env_ids_tensor] = num_events
 
-        self.start_pose_w[env_ids_tensor] = start_pos_w
+        start_z = self._path_z0[env_ids_tensor]
+        start_pos_e_path = torch.cat([start_xy, start_z.unsqueeze(1)], dim=1)
+        self.start_pose_w[env_ids_tensor] = start_pos_e_path + env_origins
         end_z_rel = self._compute_z_rel_profile_batch(
             signed_amp, centers, lengths, num_events, torch.ones(num_envs, 1, device=self.device)
         ).squeeze(1)
-        end_pos_e = torch.cat([end_xy, (start_pos_e[:, 2] + end_z_rel).unsqueeze(1)], dim=1)
+        end_pos_e = torch.cat([end_xy, (start_z + end_z_rel).unsqueeze(1)], dim=1)
         self.end_pose_w[env_ids_tensor] = end_pos_e + env_origins
 
         has_event = num_events > 0
@@ -463,15 +490,21 @@ class WindowedPathCommand(CommandTerm):
         if not self.robot.is_initialized:
             return
 
-        env_id = 0
-        path_pts = self.path_points_w[env_id]
-        window_pts = self.window_points_w[env_id]
+        if self.cfg.debug_vis_env_limit < 0:
+            num_vis_envs = self.num_envs
+        else:
+            num_vis_envs = min(self.num_envs, self.cfg.debug_vis_env_limit)
+        if num_vis_envs == 0:
+            return
 
-        points = torch.cat([path_pts, window_pts], dim=0)
+        path_pts = self.path_points_w[:num_vis_envs]
+        window_pts = self.window_points_w[:num_vis_envs]
+
+        points = torch.cat([path_pts.reshape(-1, 3), window_pts.reshape(-1, 3)], dim=0)
         marker_indices = torch.cat(
             [
-                torch.zeros(path_pts.shape[0], dtype=torch.long, device=self.device),
-                torch.ones(window_pts.shape[0], dtype=torch.long, device=self.device),
+                torch.zeros(path_pts.shape[0] * path_pts.shape[1], dtype=torch.long, device=self.device),
+                torch.ones(window_pts.shape[0] * window_pts.shape[1], dtype=torch.long, device=self.device),
             ],
             dim=0,
         )
@@ -947,6 +980,9 @@ class WindowedPathCommandCfg(CommandTermCfg):
     """Epsilon value for numerical stability in curve projection."""
     debug_path_points: int = 121
     """Number of points to sample for debugging and visualizing the full path."""
+    debug_vis_env_limit: int = 16
+    """Number of environments to visualize in debug mode.
+    Set to -1 to visualize all environments."""
 
     endpoint_radius_min_ratio: float = 0.85
     """Minimum radial distance ratio for the path's endpoint relative to terrain bounds."""
@@ -963,6 +999,9 @@ class WindowedPathCommandCfg(CommandTermCfg):
     """Number of positive bump events to add along the path. Set to 0 for no bumps."""
     num_dips: int = 0
     """Number of negative dip events to add along the path. Set to 0 for no dips."""
+    path_base_height_range: tuple[float, float] = (0.28, 0.34)
+    """Range [min, max] in meters for path base height in env-frame absolute Z.
+    Sampled independently per environment at reset and held constant during the episode."""
 
     bump_amplitude_range: tuple[float, float] = (0.20, 0.30)
     """Range [min, max] for the amplitude of bump events in meters."""

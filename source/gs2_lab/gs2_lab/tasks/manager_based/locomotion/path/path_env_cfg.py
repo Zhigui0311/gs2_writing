@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import math
 from dataclasses import MISSING
 
 import isaaclab.sim as sim_utils
@@ -74,6 +73,7 @@ class CommandsCfg:
         projection_newton_iters=2,
         projection_eps=1.0e-6,
         debug_path_points=121,
+        debug_vis_env_limit=16,
         endpoint_radius_min_ratio=0.85,
         control_radius_min_ratio=0.30,
         control_radius_max_ratio=1.30,
@@ -81,6 +81,7 @@ class CommandsCfg:
         path_resample_retry_limit=16,
         num_bumps=0,
         num_dips=0,
+        path_base_height_range=(0.28, 0.34),
         bump_amplitude_range=(0.20, 0.30),
         dip_amplitude_range=(0.05, 0.14),
         event_length_u_range=(0.10, 0.20),
@@ -153,32 +154,6 @@ class EventCfg:
 @configclass
 class RewardsCfg:
     """Reward terms for the MDP."""
-
-    # Task terms
-    track_path_progress = RewTerm(
-        func=mdp.track_path_progress,
-        weight=1.0,
-        params={"command_name": "base_path", "clamp_max": 0.2, "clamp_min": 0.0},
-    )
-    track_cross_track_xy = RewTerm(
-        func=mdp.track_cross_track_xy_exp,
-        weight=1.5,
-        params={"command_name": "base_path", "std": math.sqrt(0.25)},
-    )
-    track_base_height_to_path_z = RewTerm(
-        func=mdp.track_base_height_to_path_z_exp,
-        weight=1.0,
-        params={"command_name": "base_path", "std": math.sqrt(0.04)},
-    )
-    jump_bump_air_time = RewTerm(
-        func=mdp.path_bump_air_time_bonus,
-        weight=0.0,
-        params={
-            "command_name": "base_path",
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
-            "threshold": 0.35,
-        },
-    )
 
     # Regularization terms
     lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-1.0)

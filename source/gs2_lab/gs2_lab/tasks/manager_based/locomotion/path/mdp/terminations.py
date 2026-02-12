@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Custom termination helpers for path-command locomotion."""
+"""Termination helpers specific to path-command locomotion."""
 
 from __future__ import annotations
 
@@ -11,31 +11,28 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.assets import RigidObject
-from isaaclab.managers import SceneEntityCfg
-
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 
-def terrain_out_of_bounds(
-    env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), distance_buffer: float = 3.0
+def path_tracking_limit(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    max_xy_error: float = 0.30,
+    max_z_error: float = 0.20,
 ) -> torch.Tensor:
-    """Terminate when the actor moves too close to terrain boundaries."""
-    if env.scene.cfg.terrain.terrain_type == "plane":
-        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
-    if env.scene.cfg.terrain.terrain_type == "generator":
-        terrain_gen_cfg = env.scene.terrain.cfg.terrain_generator
-        grid_width, grid_length = terrain_gen_cfg.size
-        n_rows, n_cols = terrain_gen_cfg.num_rows, terrain_gen_cfg.num_cols
-        border_width = terrain_gen_cfg.border_width
+    """Terminate episodes when tracking errors exceed limits.
 
-        map_width = n_rows * grid_width + 2 * border_width
-        map_height = n_cols * grid_length + 2 * border_width
+    These thresholds are intentionally looser than the reward corridors (0.15 m for xy, 0.05 m for z).
+    Early termination improves sample efficiency and avoids wasting rollout steps in unrecoverable states.
+    
+    Please take care when setting max_z_error, with consideration of the robot's default root height and the 
+    path base height sampling range. If max_z_error is too tight, it may cause false positives at reset 
+    when the robot is initialized with a large initial height error.
+    """
+    term = env.command_manager.get_term(command_name)
 
-        asset: RigidObject = env.scene[asset_cfg.name]
-        x_out = torch.abs(asset.data.root_pos_w[:, 0]) > 0.5 * map_width - distance_buffer
-        y_out = torch.abs(asset.data.root_pos_w[:, 1]) > 0.5 * map_height - distance_buffer
-        return torch.logical_or(x_out, y_out)
+    cross_track_bad = term.cross_track_error_xy > max_xy_error
+    height_bad = term.height_error.abs() > max_z_error
+    return torch.logical_or(cross_track_bad, height_bad)
 
-    raise ValueError("Received unsupported terrain type, must be either 'plane' or 'generator'.")

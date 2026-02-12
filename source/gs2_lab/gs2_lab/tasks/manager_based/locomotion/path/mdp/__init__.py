@@ -3,11 +3,15 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""This sub-module contains the functions specific to path-command locomotion environments."""
+"""MDP utilities for path-command locomotion environments.
 
-from isaaclab.envs.mdp import *  # noqa: F401, F403
+Most generic locomotion MDP helpers are re-used from Isaac Lab tasks (velocity-tracking MDP).
+Only path-specific command/reward/termination logic lives in this package.
+"""
+
+from isaaclab_tasks.manager_based.locomotion.velocity.mdp import *  # noqa: F401, F403
 
 from .commands import *  # noqa: F401, F403
-from .curriculums import *  # noqa: F401, F403
 from .rewards import *  # noqa: F401, F403
 from .terminations import *  # noqa: F401, F403
+from .curriculums import *  # noqa: F401, F403

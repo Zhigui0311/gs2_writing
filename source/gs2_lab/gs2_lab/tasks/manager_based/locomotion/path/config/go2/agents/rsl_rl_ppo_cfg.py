@@ -41,10 +41,3 @@ class UnitreeGo2PathWalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 @configclass
 class UnitreeGo2PathJumpPPORunnerCfg(UnitreeGo2PathWalkPPORunnerCfg):
     experiment_name = "unitree_go2_path_jump"
-
-
-@configclass
-class UnitreeGo2PathFlatPPORunnerCfg(UnitreeGo2PathWalkPPORunnerCfg):
-    """Backward-compatible alias for the walking runner."""
-
-    pass

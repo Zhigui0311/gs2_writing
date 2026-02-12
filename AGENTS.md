@@ -15,6 +15,7 @@ This repository is an Isaac Lab extension template.
 - `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
 - `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
 - `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training run.
+- `python scripts/tools/analyze_rsl_rl_log.py`: analyze RSL-RL training logs.
 - Example task IDs:
   - `Gs2-Velocity-Flat-Unitree-Go2-v0`
   - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`

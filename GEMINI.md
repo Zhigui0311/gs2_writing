@@ -21,6 +21,8 @@
 
 ### 1. 安装与环境
 确保已安装 Isaac Lab，并处于相应的 Python 环境（如 `conda activate isaaclab`）中。
+注意：本项目建议使用 `conda env lab232` 环境。
+
 ```bash
 # 安装本项目为可编辑模式
 python -m pip install -e source/gs2_lab
@@ -50,6 +52,19 @@ python scripts/zero_agent.py --task <TASK_NAME>
 python scripts/random_agent.py --task <TASK_NAME>
 ```
 
+**分析训练日志 (Analyze Logs)：**
+```bash
+python scripts/tools/analyze_rsl_rl_log.py logs/rsl_rl/<EXPERIMENT_DIR>
+```
+
+**代码质量检查 (Code Quality)：**
+```bash
+pre-commit run --all-files
+# 或者手动运行 ruff
+ruff check --fix .
+ruff format .
+```
+
 ## 编码规范与惯例
 - **配置结构**: 使用 `configclass` 装饰器定义环境配置 (`EnvCfg`)。配置通常继承自 `ManagerBasedRLEnvCfg`。
 - **MDP 组件**: 奖励、观测等逻辑通常在 `mdp` 子模块中定义，然后在 `EnvCfg` 中引用。
@@ -57,6 +72,7 @@ python scripts/random_agent.py --task <TASK_NAME>
   - Python 3.10+
   - 行宽限制 120 字符
   - 使用 `snake_case` 命名函数/变量，`PascalCase` 命名类。
+  - **重要**: 使用 PyTorch 张量并行操作（batch-first vectorization），严禁使用 Python 循环遍历环境。
 - **语言**: 
   - **用户交流**: 简体中文 (Simplified Chinese)。每次对话第一句说“哈基米”。
   - **代码/文档**: 英文 (English)。
@@ -65,3 +81,5 @@ python scripts/random_agent.py --task <TASK_NAME>
 - `Gs2-Velocity-Rough-Unitree-Go2-v0` (粗糙地形速度跟踪)
 - `Gs2-Velocity-Flat-Unitree-Go2-v0` (平坦地形速度跟踪)
 - `Gs2-Path-Flat-Unitree-Go2-v0` (平坦地形路径跟随)
+- `Gs2-Path-Walk-Unitree-Go2-v0` (行走路径跟随)
+- `Gs2-Path-Jump-Unitree-Go2-v0` (跳跃路径跟随)

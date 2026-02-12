@@ -11,8 +11,8 @@ from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoActorCriticCfg, R
 @configclass
 class UnitreeGo2PathWalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 500
-    save_interval = 50
+    max_iterations = 10000
+    save_interval = 100
     experiment_name = "unitree_go2_path_walk"
     policy = RslRlPpoActorCriticCfg(
         init_noise_std=1.0,

@@ -3,13 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import math
-
-from isaaclab.managers import RewardTermCfg as RewTerm
-from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 
-import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
 from gs2_lab.tasks.manager_based.locomotion.path.path_env_cfg import LocomotionPathEnvCfg, RewardsCfg
 
 # Pre-defined robot config
@@ -19,31 +14,7 @@ from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
 @configclass
 class UnitreeGo2PathWalkRewardsCfg(RewardsCfg):
     """Task rewards for walking path-command environments."""
-
-    track_path_progress = RewTerm(
-        func=mdp.track_path_progress,
-        weight=1.0,
-        params={"command_name": "base_path", "clamp_max": 0.2, "clamp_min": 0.0},
-    )
-    track_cross_track_xy = RewTerm(
-        func=mdp.track_cross_track_xy_exp,
-        weight=1.5,
-        params={"command_name": "base_path", "std": math.sqrt(0.25)},
-    )
-    track_base_height_to_path_z = RewTerm(
-        func=mdp.track_base_height_to_path_z_exp,
-        weight=1.0,
-        params={"command_name": "base_path", "std": math.sqrt(0.04)},
-    )
-    jump_bump_air_time = RewTerm(
-        func=mdp.path_bump_air_time_bonus,
-        weight=0.0,
-        params={
-            "command_name": "base_path",
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
-            "threshold": 0.35,
-        },
-    )
+    pass
 
 
 @configclass
@@ -55,18 +26,93 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
     def __post_init__(self):
         super().__post_init__()
 
+        from isaaclab.managers import SceneEntityCfg
+
         self.scene.robot = UNITREE_GO2_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
         self.actions.joint_pos.scale = 0.25
 
+        #
+        # Commands (Go2 walk): explicitly set all command parameters here.
+        #
+
+        # Keep one path for a full episode by default.
+        self.commands.base_path.resampling_time_range = (1.0e9, 1.0e9)
+        self.commands.base_path.debug_vis = False
+        self.commands.base_path.num_waypoints = 12
+        self.commands.base_path.waypoint_spacing = 0.10
+        self.commands.base_path.path_length_m = 6.0
+        self.commands.base_path.arc_lut_size = 33
+        self.commands.base_path.projection_anchor_count = 17
+        self.commands.base_path.projection_newton_iters = 2
+        self.commands.base_path.projection_eps = 1.0e-6
+        self.commands.base_path.debug_path_points = 121
+        self.commands.base_path.debug_vis_env_limit = 16
+        self.commands.base_path.endpoint_radius_min_ratio = 0.85
+        self.commands.base_path.control_radius_min_ratio = 0.30
+        self.commands.base_path.control_radius_max_ratio = 1.30
+        self.commands.base_path.control_delta_theta_deg_range = (70.0, 290.0)
+        self.commands.base_path.path_resample_retry_limit = 16
+
         self.commands.base_path.num_bumps = 0
         self.commands.base_path.num_dips = 0
+        self.commands.base_path.path_base_height_range = (0.28, 0.34)
+        self.commands.base_path.bump_amplitude_range = (0.20, 0.30)
+        self.commands.base_path.dip_amplitude_range = (0.05, 0.14)
+        self.commands.base_path.event_length_u_range = (0.10, 0.20)
         self.commands.base_path.event_u_min = 0.25
         self.commands.base_path.event_u_max = 0.75
+        self.commands.base_path.event_min_separation_u = 0.15
+
+        #
+        # Rewards (Go2 walk): explicitly set all weights/params here.
+        #
+
+        # -- task
+        self.rewards.path_progress.weight = 5.0
+        self.rewards.path_progress.params["delta_s_scale"] = 0.02
+
+        self.rewards.path_cross_track.weight = -1.0
+        self.rewards.path_cross_track.params["threshold"] = 0.15
+        self.rewards.path_cross_track.params["soft_wall_scale"] = 20.0
+
+        self.rewards.path_height.weight = -1.0
+        self.rewards.path_height.params["threshold"] = 0.05
+        self.rewards.path_height.params["soft_wall_scale"] = 20.0
+
+        # -- regularization / style
+        self.rewards.flat_orientation_l2.weight = -2.5
+
+        self.rewards.lin_vel_z_l2.weight = -1.0
+
+        self.rewards.ang_vel_xy_l2.weight = -0.10
 
         self.rewards.joint_torques_l2.weight = -2.0e-4
 
+        self.rewards.joint_acc_l2.weight = -2.5e-7
+
+        self.rewards.action_rate_l2.weight = -0.02
+
+        self.rewards.feet_slide.weight = -0.5
+        self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
+        self.rewards.feet_slide.params["asset_cfg"] = SceneEntityCfg("robot", body_names=".*_foot")
+
+        self.rewards.feet_air_time.weight = 0.25
+        self.rewards.feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
+        self.rewards.feet_air_time.params["threshold"] = 0.5
+
+        #
+        # Terminations (Go2 walk): explicitly set termination params here.
+        #
+
         self.terminations.base_contact.params["sensor_cfg"].body_names = "base"
+        self.terminations.base_contact.params["threshold"] = 1.0
+
+        self.terminations.path_limit.params["max_xy_error"] = 0.80
+        # Increased z_error threshold to 0.20m to avoid false positives at reset.
+        # Robot default root height is ~0.40m, while path base height is sampled in [0.28, 0.34]m.
+        # Max initial error could be |0.40 - 0.28| = 0.12m. Previous threshold 0.15m was too tight.
+        self.terminations.path_limit.params["max_z_error"] = 0.20
 
 
 class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):

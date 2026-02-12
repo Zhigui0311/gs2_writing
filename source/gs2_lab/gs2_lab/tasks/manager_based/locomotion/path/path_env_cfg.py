@@ -62,32 +62,36 @@ class CommandsCfg:
 
     base_path = mdp.WindowedPathCommandCfg(
         asset_name="robot",
-        # Keep one path for a full episode by default.
-        resampling_time_range=(1.0e9, 1.0e9),
-        debug_vis=True,
-        num_waypoints=12,
-        waypoint_spacing=0.10,
-        path_length_m=6.0,
-        arc_lut_size=33,
-        projection_anchor_count=17,
-        projection_newton_iters=2,
-        projection_eps=1.0e-6,
-        debug_path_points=121,
-        debug_vis_env_limit=16,
-        endpoint_radius_min_ratio=0.85,
-        control_radius_min_ratio=0.30,
-        control_radius_max_ratio=1.30,
-        control_delta_theta_deg_range=(70.0, 290.0),
-        path_resample_retry_limit=16,
-        num_bumps=0,
-        num_dips=0,
-        path_base_height_range=(0.28, 0.34),
-        bump_amplitude_range=(0.20, 0.30),
-        dip_amplitude_range=(0.05, 0.14),
-        event_length_u_range=(0.10, 0.20),
-        event_u_min=0.20,
-        event_u_max=0.80,
-        event_min_separation_u=0.15,
+        #
+        # NOTE:
+        # Keep the term definition at the base level, but leave concrete values as MISSING.
+        # Task-specific configs (e.g. Go2 walk/jump) must explicitly set these fields.
+        #
+        resampling_time_range=MISSING,
+        debug_vis=MISSING,
+        num_waypoints=MISSING,
+        waypoint_spacing=MISSING,
+        path_length_m=MISSING,
+        arc_lut_size=MISSING,
+        projection_anchor_count=MISSING,
+        projection_newton_iters=MISSING,
+        projection_eps=MISSING,
+        debug_path_points=MISSING,
+        debug_vis_env_limit=MISSING,
+        endpoint_radius_min_ratio=MISSING,
+        control_radius_min_ratio=MISSING,
+        control_radius_max_ratio=MISSING,
+        control_delta_theta_deg_range=MISSING,
+        path_resample_retry_limit=MISSING,
+        num_bumps=MISSING,
+        num_dips=MISSING,
+        path_base_height_range=MISSING,
+        bump_amplitude_range=MISSING,
+        dip_amplitude_range=MISSING,
+        event_length_u_range=MISSING,
+        event_u_min=MISSING,
+        event_u_max=MISSING,
+        event_min_separation_u=MISSING,
     )
 
 
@@ -155,11 +159,63 @@ class EventCfg:
 class RewardsCfg:
     """Reward terms for the MDP."""
 
-    # Regularization terms
-    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-1.0)
-    ang_vel_xy_l2 = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.05)
-    joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=-2.0e-4)
-    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-0.01)
+    #
+    # Task terms.
+    #
+
+    # Reward forward progress with a soft saturation to avoid overly preferring speed spikes.
+    path_progress = RewTerm(
+        func=mdp.path_progress_tanh,
+        weight=MISSING,
+        params={"command_name": "base_path", "delta_s_scale": MISSING},
+    )
+
+    # Penalize tracking errors with a corridor and a soft wall.
+    path_cross_track = RewTerm(
+        func=mdp.path_error_corridor_soft_wall_penalty,
+        weight=-1.0,
+        params={"command_name": "base_path", "error_key": "xy", "threshold": MISSING, "soft_wall_scale": MISSING},
+    )
+    path_height = RewTerm(
+        func=mdp.path_error_corridor_soft_wall_penalty,
+        weight=-1.0,
+        params={"command_name": "base_path", "error_key": "z_abs", "threshold": MISSING, "soft_wall_scale": MISSING},
+    )
+
+    #
+    # Regularization / style terms.
+    #
+
+    # Keep the base upright (minimize roll/pitch). This improves gait aesthetics on flat terrain.
+    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=MISSING)
+
+    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=MISSING)
+    ang_vel_xy_l2 = RewTerm(func=mdp.ang_vel_xy_l2, weight=MISSING)
+
+    joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=MISSING)
+    joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=MISSING)
+    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=MISSING)
+
+    # Penalize feet sliding when in contact.
+    feet_slide = RewTerm(
+        func=mdp.feet_slide,
+        weight=MISSING,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
+            "asset_cfg": SceneEntityCfg("robot", body_names=MISSING),
+        },
+    )
+
+    # Reward taking steps (encourage foot lift) using the contact sensor air-time signal.
+    feet_air_time = RewTerm(
+        func=mdp.feet_air_time,
+        weight=0.125,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
+            "command_name": "base_path",
+            "threshold": MISSING,
+        },
+    )
 
 
 @configclass
@@ -169,7 +225,15 @@ class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     base_contact = DoneTerm(
         func=mdp.illegal_contact,
-        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="base"), "threshold": 1.0},
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING), "threshold": MISSING},
+    )
+    path_limit = DoneTerm(
+        func=mdp.path_tracking_limit,
+        params={
+            "command_name": "base_path",
+            "max_xy_error": MISSING,
+            "max_z_error": MISSING,
+        },
     )
 
 

@@ -184,7 +184,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.action_rate_l2.weight = -0.02
 
-        self.rewards.stand_still_joint_deviation.weight = -0.4
+        self.rewards.stand_still_joint_deviation.weight = -0.0
         self.rewards.stand_still_joint_deviation.params["command_name"] = "base_path"
         self.rewards.stand_still_joint_deviation.params["s_threshold"] = 0.08
         self.rewards.stand_still_joint_deviation.params["asset_cfg"] = SceneEntityCfg("robot")

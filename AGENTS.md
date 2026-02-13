@@ -12,6 +12,7 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 
 ## Build, Test, and Development Commands
 - Use conda env `lab232`.
+- Hard requirement: all Python commands in this project (including AI debugging) must use `conda run -n lab232 python`; do not use system-default `python`.
 - `python -m pip install -e source/gs2_lab`: install package in editable mode.
 - `python scripts/list_envs.py`: list registered gym tasks from this extension.
 - `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.

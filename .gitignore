@@ -26,6 +26,10 @@
 **/*.sif
 docker/cluster/exports/
 docker/.container.cfg
+docker/.cache/
+docker/.env
+docker/.env.*
+!docker/.env.base
 
 # IDE
 **/.idea/

@@ -61,6 +61,52 @@ It allows you to develop in an isolated environment, outside of the core Isaac L
             python scripts/random_agent.py --task=<TASK_NAME>
             ```
 
+### Docker Usage (Isaac Lab Image)
+
+If you use the provided Docker Compose workflow, the container will mount local source code and install this package automatically at startup.
+
+#### Start container
+
+```bash
+docker compose -f docker/docker-compose.yaml up -d
+```
+
+At startup, the container will:
+- install mounted `gs2_lab` in editable mode (`/workspace/gs2_lab/source/gs2_lab`)
+
+#### Enter container
+
+```bash
+docker compose -f docker/docker-compose.yaml exec gs2-lab bash
+```
+
+Default working directory is `/workspace/gs2_lab`.
+
+#### Stop / remove container
+
+```bash
+docker compose -f docker/docker-compose.yaml stop
+docker compose -f docker/docker-compose.yaml down
+```
+
+#### Recreate container after compose changes
+
+```bash
+docker compose -f docker/docker-compose.yaml down
+docker compose -f docker/docker-compose.yaml up -d
+```
+
+#### Cache and environment config
+
+Base environment variables are in `docker/.env.base`.
+
+By default, cache directories are mounted under `docker/.cache`. If needed, set `DOCKER_CACHE_ROOT` to customize cache location:
+
+```bash
+export DOCKER_CACHE_ROOT=/path/to/docker-cache
+docker compose -f docker/docker-compose.yaml up -d
+```
+
 ### Set up IDE (Optional)
 
 To setup the IDE, please follow these instructions:

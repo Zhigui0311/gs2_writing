@@ -1,85 +1,65 @@
-# 项目上下文：GS2 Lab (Isaac Lab Extension)
+# Repository Guidelines
 
-## 项目概览
-`gs2_lab` 是一个基于 Isaac Lab 的扩展模板项目，旨在为 Unitree Go2 等机器人开发强化学习 (RL) 训练环境。该项目独立于 Isaac Lab 核心库运行，支持自定义任务（如速度跟踪、路径跟随）和环境配置。
+## Project Structure & Module Organization
+This repository is an Isaac Lab extension template.
+- `source/gs2_lab/gs2_lab/`: Main Python package (task registration, environment config, MDP logic, and agent configs).
+- `source/gs2_lab/config/extension.toml`: extension metadata.
+- `source/gs2_lab/docs/`: Project docs and changelog.
+- `scripts/`: Runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
+- `pyproject.toml` and `.pre-commit-config.yaml`: Lint/format/type-check settings.
 
-## 关键文件与目录
-- **`source/gs2_lab/`**: Python 包源码。
-    - **`gs2_lab/tasks/`**: 任务定义和注册。
-        - **`manager_based/locomotion/`**: 基于管理器的运动控制任务。
-            - **`velocity/`**: 速度跟踪任务配置。
-            - **`path/`**: 路径跟随任务配置。
-    - **`gs2_lab/tasks/.../mdp/`**: 马尔可夫决策过程 (MDP) 组件（奖励、观测、事件、终止条件）。
-- **`scripts/`**: 运行脚本。
-    - **`list_envs.py`**: 列出所有注册的 Gym 环境。
-    - **`rsl_rl/train.py`**: 使用 RSL-RL 库启动 PPO 训练。
-    - **`rsl_rl/play.py`**: 加载并运行训练好的模型检查点。
-    - **`zero_agent.py` / `random_agent.py`**: 使用零动作或随机动作进行环境冒烟测试。
-- **`logs/`**: 训练日志和检查点输出目录。
+## Build, Test, and Development Commands
+- Use conda env `lab232`.
+- `python -m pip install -e source/gs2_lab`: install package in editable mode.
+- `python scripts/list_envs.py`: list registered gym tasks from this extension.
+- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
+- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
+- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training run.
+- `python scripts/tools/analyze_rsl_rl_log.py`: analyze RSL-RL training logs.
+- Example task IDs:
+  - `Gs2-Velocity-Flat-Unitree-Go2-v0`
+  - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Flat-Unitree-Go2-v0`
+  - `Gs2-Path-Flat-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Walk-Unitree-Go2-v0`
+  - `Gs2-Path-Jump-Unitree-Go2-v0`
+- For the complete and current task list, run `python scripts/list_envs.py`.
+- `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
+- `pyright source scripts`: optional static type check (configured with `typeCheckingMode = "off"` in this repo).
 
-## 开发工作流
+## Coding Style & Naming Conventions
+- Python 3.10+; use 4-space indentation and keep lines within 120 chars.
+- Run `ruff check --fix .` and `ruff format .` before opening a PR.
+- Use `snake_case` for functions/modules, `PascalCase` for classes, and keep config class suffixes explicit (for example, `Gs2LabEnvCfg`, `PPORunnerCfg`).
+- Keep task IDs and entry points consistent with `gym.register(...)` in task `__init__.py`.
 
-### 1. 安装与环境
-确保已安装 Isaac Lab，并处于相应的 Python 环境（如 `conda activate isaaclab`）中。
-注意：本项目建议使用 `conda env lab232` 环境。
+## Testing Guidelines
+- There is no dedicated `tests/` suite yet; use script-based smoke tests as the baseline.
+- Validate environment registration and stepping with `list_envs.py`, `zero_agent.py`, and `random_agent.py`.
+- For Isaac Lab script-based validation, keep `num_envs` small (for example, `--num_envs 8`) for quick iteration.
+- Run only one Isaac Lab command at a time to avoid GPU contention.
+- For RL changes, run a short training sanity check and confirm logs are written under `logs/rsl_rl/...`.
+- If you add unit tests, place them under `tests/` and use `pytest`.
 
-```bash
-# 安装本项目为可编辑模式
-python -m pip install -e source/gs2_lab
-```
+## Commit & Pull Request Guidelines
+- Current history is minimal (`Initial commit`), so follow concise imperative commit subjects (for example, `Add cartpole reward term`).
+- Keep commits focused by concern (env config, MDP reward logic, training script, tooling).
+- PRs should clearly state what changed and why.
+- PRs should list the exact validation commands you ran.
+- PRs should link an issue when one exists.
+- Add screenshots/videos only when UI or rendered behavior changed.
 
-### 2. 常用命令
-**列出可用任务：**
-```bash
-python scripts/list_envs.py
-```
+## Language Requirement
+- Before every reply, start with `哈基米`.
+- Always communicate with the user in Simplified Chinese (简体中文).
+- Write documentation and code in English.
 
-**运行训练 (Training)：**
-```bash
-# 示例任务名：Gs2-Velocity-Rough-Unitree-Go2-v0
-python scripts/rsl_rl/train.py --task <TASK_NAME> --num_envs 4096 --headless
-```
-
-**回放/推理 (Play/Inference)：**
-```bash
-# 加载最新的实验检查点
-python scripts/rsl_rl/play.py --task <TASK_NAME> --num_envs 50
-```
-
-**环境测试 (Smoke Tests)：**
-```bash
-python scripts/zero_agent.py --task <TASK_NAME>
-python scripts/random_agent.py --task <TASK_NAME>
-```
-
-**分析训练日志 (Analyze Logs)：**
-```bash
-python scripts/tools/analyze_rsl_rl_log.py logs/rsl_rl/<EXPERIMENT_DIR>
-```
-
-**代码质量检查 (Code Quality)：**
-```bash
-pre-commit run --all-files
-# 或者手动运行 ruff
-ruff check --fix .
-ruff format .
-```
-
-## 编码规范与惯例
-- **配置结构**: 使用 `configclass` 装饰器定义环境配置 (`EnvCfg`)。配置通常继承自 `ManagerBasedRLEnvCfg`。
-- **MDP 组件**: 奖励、观测等逻辑通常在 `mdp` 子模块中定义，然后在 `EnvCfg` 中引用。
-- **代码风格**: 
-  - Python 3.10+
-  - 行宽限制 120 字符
-  - 使用 `snake_case` 命名函数/变量，`PascalCase` 命名类。
-  - **重要**: 使用 PyTorch 张量并行操作（batch-first vectorization），严禁使用 Python 循环遍历环境。
-- **语言**: 
-  - **用户交流**: 简体中文 (Simplified Chinese)。每次对话第一句说“哈基米”。
-  - **代码/文档**: 英文 (English)。
-
-## 常见任务 ID 示例
-- `Gs2-Velocity-Rough-Unitree-Go2-v0` (粗糙地形速度跟踪)
-- `Gs2-Velocity-Flat-Unitree-Go2-v0` (平坦地形速度跟踪)
-- `Gs2-Path-Flat-Unitree-Go2-v0` (平坦地形路径跟随)
-- `Gs2-Path-Walk-Unitree-Go2-v0` (行走路径跟随)
-- `Gs2-Path-Jump-Unitree-Go2-v0` (跳跃路径跟随)
+## Coding Guidelines
+- If a code design decision is uncertain, ask the user first instead of making the decision unilaterally.
+- Do not add extra compatibility-oriented code unless the user explicitly requests compatibility support.
+- If you are uncertain about an Isaac Lab interface, use the `collaborating-with-gemini-cli` skill to inspect `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and gather relevant references.
+- You can also find many implementation examples directly in the Isaac Lab source tree.
+- Never iterate over environments with Python loops (for example, `for env_id in ...`) when computing per-env quantities.
+- Always use PyTorch tensor-parallel operations (batch-first vectorization) for per-environment computation.

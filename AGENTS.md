@@ -42,6 +42,7 @@ This repository is an Isaac Lab extension template.
 - Run only one Isaac Lab command at a time to avoid GPU contention.
 - For RL changes, run a short training sanity check and confirm logs are written under `logs/rsl_rl/...`.
 - If you add unit tests, place them under `tests/` and use `pytest`.
+- AI must not run Isaac Lab train/play/test/validation commands autonomously. At the end of a task, AI should provide relevant Isaac Lab test commands for the user to run manually and verify results.
 
 ## Commit & Pull Request Guidelines
 - Current history is minimal (`Initial commit`), so follow concise imperative commit subjects (for example, `Add cartpole reward term`).
@@ -54,6 +55,7 @@ This repository is an Isaac Lab extension template.
 ## Language Requirement
 - Before every reply, start with `哈基米`.
 - Always communicate with the user in Simplified Chinese (简体中文).
+- If the dialogue involves mathematical formulas, express them using TeX notation.
 - Write documentation and code in English.
 
 ## Coding Guidelines

@@ -10,32 +10,43 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 - `scripts/`: Runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`, `tools/analyze_rsl_rl_log.py`, `tools/print_default_root_state.py`, `tools/print_lab_joint_body_names.py`).
 - `pyproject.toml` and `.pre-commit-config.yaml`: Lint/format/type-check settings.
 
+## Runtime Configuration Cache (Required)
+- Runtime config must be read from `.ai/gs2_runtime.env`.
+- The cache file must store all of the following keys:
+  - `GS2_RUNTIME_MODE` (`conda` or `docker`)
+  - `GS2_CONDA_ENV`
+  - `GS2_PYTHON_CMD`
+- Initialization flow for AI:
+  - Read `.ai/gs2_runtime.env` first.
+  - If the file is missing, or any required key is missing, ask the user and write the file.
+  - Use `GS2_PYTHON_CMD` from this cache as the only Python entrypoint.
+- Value constraints:
+  - If `GS2_RUNTIME_MODE=conda`, `GS2_CONDA_ENV` must be non-empty and `GS2_PYTHON_CMD` should be `conda run -n <env> python`.
+  - If `GS2_RUNTIME_MODE=docker`, `GS2_PYTHON_CMD` should be `python` (inside container).
+  - AI must not silently overwrite a user-provided `GS2_PYTHON_CMD`.
+
+## README Writing Policy
+- `AGENTS.md` command rules are for AI execution behavior.
+- `README.md` is for human users, so keep user-facing commands simple and conventional.
+- In README, keep local workflow written as:
+  - activate conda env first (for example, `conda activate <your_env_name>`);
+  - then run commands with plain `python ...`.
+- Do not rewrite README commands to AI-only forms such as `${GS2_PYTHON_CMD}` or mandatory `timeout` wrappers unless the user explicitly requests it.
+
 ## Build, Test, and Development Commands
-- Use conda env `lab232`.
-- Hard requirement: all Python commands in this project (including AI debugging) must use `conda run -n lab232 python`; do not use system-default `python`.
-- `python -m pip install -e source/gs2_lab`: install package in editable mode.
-- `python scripts/list_envs.py`: list registered gym tasks from this extension.
-- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
-- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
-- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training run.
-- `python scripts/tools/analyze_rsl_rl_log.py`: analyze RSL-RL training logs.
-- Example task IDs:
-  - `Gs2-Velocity-Flat-Unitree-Go2-v0`
-  - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
-  - `Gs2-Velocity-Rough-Unitree-Go2-v0`
-  - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
-  - `Gs2-Path-Walk-Unitree-Go2-v0`
-  - `Gs2-Path-Walk-Unitree-Go2-Play-v0`
-  - `Gs2-Path-Walk-Unitree-Go2-Debug-v0`
-  - `Gs2-Path-Jump-Unitree-Go2-v0`
-  - `Gs2-Path-Jump-Unitree-Go2-Play-v0`
-  - `Gs2-Path-Jump-Unitree-Go2-Debug-v0`
-- For the complete and current task list, run `python scripts/list_envs.py`.
+- Use `GS2_PYTHON_CMD` from `.ai/gs2_runtime.env` for all Python commands.
+- For the complete and current task list, run `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/list_envs.py`.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} -m pip install -e source/gs2_lab`: install package in editable mode.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/tools/analyze_rsl_rl_log.py`: analyze RSL-RL training logs.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/tools/print_default_root_state.py`: print default root state.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/tools/print_lab_joint_body_names.py`: print joint/body names.
 - `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
 - `pyright source scripts`: optional static type check (configured with `typeCheckingMode = "off"` in this repo).
 
 ## Coding Style & Naming Conventions
-- Python 3.10+; use 4-space indentation and keep lines within 120 chars.
+- Python 3.11+; use 4-space indentation and keep lines within 120 chars.
 - Run `ruff check --fix .` and `ruff format .` before opening a PR.
 - Use `snake_case` for functions/modules, `PascalCase` for classes, and keep config class suffixes explicit (for example, `Gs2LabEnvCfg`, `PPORunnerCfg`).
 - Keep task IDs and entry points consistent with `gym.register(...)` in task `__init__.py`.
@@ -47,11 +58,26 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 - Run only one Isaac Lab command at a time to avoid GPU contention.
 - For RL changes, run a short training sanity check and confirm logs are written under `logs/rsl_rl/...`.
 - If you add unit tests, place them under `tests/` and use `pytest`.
-- AI must not run Isaac Lab train/play/test/validation commands autonomously. At the end of a task, AI should provide relevant Isaac Lab test commands for the user to run manually and verify results.
+- AI must wrap all Python commands with `timeout --signal=TERM --kill-after=10s 30s`.
+- AI must not run `scripts/rsl_rl/train.py` or `scripts/rsl_rl/play.py` autonomously.
+- At the end of a task, AI should provide relevant Isaac Lab train/play/test commands for the user to run manually and verify results.
+
+## Docker Permission Policy
+- Docker workflow does not use conda.
+- Any command containing `docker`, `docker compose`, or `docker-compose` requires explicit user confirmation before execution.
+- Before running any Docker command, AI must:
+  - show the exact command it intends to run;
+  - ask the user for approval;
+  - run only after the user confirms.
 
 ## Commit & Pull Request Guidelines
-- Current history is minimal (`Initial commit`), so follow concise imperative commit subjects (for example, `Add cartpole reward term`).
-- Keep commits focused by concern (env config, MDP reward logic, training script, tooling).
+- Write commit subjects in imperative mood and keep them concise (prefer <= 72 chars), for example: `Add path-tracking reward term`.
+- Keep each commit atomic: one logical change per commit, with related code/tests/docs grouped together so the commit can be reviewed and reverted independently.
+- When the user asks to commit, do not commit immediately.
+- First inspect all uncommitted changes and propose:
+  - how to split changes into one or more commits by concern;
+  - a commit message for each proposed commit.
+- Show the proposal to the user and wait for explicit confirmation before executing any `git commit`.
 - PRs should clearly state what changed and why.
 - PRs should list the exact validation commands you ran.
 - PRs should link an issue when one exists.

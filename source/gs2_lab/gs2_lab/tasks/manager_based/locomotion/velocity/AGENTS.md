@@ -9,13 +9,19 @@ This repository is an Isaac Lab extension template for velocity locomotion tasks
 - `scripts/`: runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`, `tools/analyze_rsl_rl_log.py`).
 - `pyproject.toml`, `.pre-commit-config.yaml`: formatting, linting, and type-check settings.
 
+## Runtime and Command Policy
+- Follow root `AGENTS.md` for runtime cache and command rules.
+- Read `GS2_PYTHON_CMD` from `.ai/gs2_runtime.env`.
+- Wrap every Python command with:
+  - `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} ...`
+- Do not run `scripts/rsl_rl/train.py` or `scripts/rsl_rl/play.py` autonomously.
+
 ## Build, Test, and Development Commands
-Use conda env `lab232`.
-- `python -m pip install -e source/gs2_lab`: install extension in editable mode.
-- `python scripts/list_envs.py`: verify task registration.
-- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
-- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
-- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: run PPO training sanity check.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} -m pip install -e source/gs2_lab`: install extension in editable mode.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/list_envs.py`: verify task registration.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/rsl_rl/train.py --task <TASK_ID>`: user-run training command reference only.
 - Velocity task IDs:
   - `Gs2-Velocity-Flat-Unitree-Go2-v0`
   - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`

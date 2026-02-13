@@ -9,13 +9,19 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 - `source/gs2_lab/docs/`: docs and changelog.
 - `scripts/`: runnable utilities for env listing, smoke tests, RSL-RL train/play, and tools (`scripts/tools/*.py`).
 
+## Runtime and Command Policy
+- Follow root `AGENTS.md` for runtime cache and command rules.
+- Read `GS2_PYTHON_CMD` from `.ai/gs2_runtime.env`.
+- Wrap every Python command with:
+  - `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} ...`
+- Do not run `scripts/rsl_rl/train.py` or `scripts/rsl_rl/play.py` autonomously.
+
 ## Build, Test, and Development Commands
-Use conda env `lab232`.
-- `python -m pip install -e source/gs2_lab`: editable install.
-- `python scripts/list_envs.py`: list registered Gym tasks.
-- `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
-- `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
-- `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: start PPO training.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} -m pip install -e source/gs2_lab`: editable install.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/list_envs.py`: list registered Gym tasks.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
+- `timeout --signal=TERM --kill-after=10s 30s ${GS2_PYTHON_CMD} scripts/rsl_rl/train.py --task <TASK_ID>`: user-run training command reference only.
 - For path smoke tests, available path IDs include:
   - `Gs2-Path-Walk-Unitree-Go2-v0`
   - `Gs2-Path-Walk-Unitree-Go2-Play-v0`

@@ -73,6 +73,7 @@ tests/
 
 # Local KB artifacts
 .kb/
+.ai/gs2_runtime.env
 
 # Docker history
 .isaac-lab-docker-history

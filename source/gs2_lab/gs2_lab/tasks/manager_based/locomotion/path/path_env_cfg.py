@@ -154,7 +154,7 @@ class EventCfg:
                 "y": (0.0, 0.0),
                 "z": (0.0, 0.0),
                 "roll": (0.0, 0.0),
-                "pitch": (0.1, 0.3),
+                "pitch": (0.0, 0.0),
                 "yaw": (0.0, 0.0),
             },
         },
@@ -227,6 +227,16 @@ class RewardsCfg:
     joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=MISSING)
     joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=MISSING)
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=MISSING)
+    # Penalize joint offset only when the remaining path window is very short.
+    stand_still_joint_deviation = RewTerm(
+        func=mdp.path_stand_still_joint_deviation_l1,
+        weight=MISSING,
+        params={
+            "command_name": "base_path",
+            "s_threshold": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
 
     # Penalize feet sliding when in contact.
     feet_slide = RewTerm(

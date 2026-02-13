@@ -3,9 +3,10 @@
 ## Project Structure & Module Organization
 This repository is an Isaac Lab extension template for velocity locomotion tasks.
 - `source/gs2_lab/gs2_lab/`: main Python package (task registration, environment configs, MDP logic, and agent configs).
+- `source/gs2_lab/gs2_lab/tasks/manager_based/locomotion/velocity/config/go2/`: Go2 velocity task registration and env configs (`flat_env_cfg.py`, `rough_env_cfg.py`).
 - `source/gs2_lab/config/extension.toml`: extension metadata.
 - `source/gs2_lab/docs/`: documentation and changelog.
-- `scripts/`: runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
+- `scripts/`: runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`, `tools/analyze_rsl_rl_log.py`).
 - `pyproject.toml`, `.pre-commit-config.yaml`: formatting, linting, and type-check settings.
 
 ## Build, Test, and Development Commands
@@ -15,7 +16,11 @@ Use conda env `lab232`.
 - `python scripts/zero_agent.py --task <TASK_ID>`: smoke test with zero actions for any registered task.
 - `python scripts/random_agent.py --task <TASK_ID>`: smoke test with random actions for any registered task.
 - `python scripts/rsl_rl/train.py --task Gs2-Velocity-Rough-Unitree-Go2-v0`: run PPO training sanity check.
-- For velocity smoke tests, common task IDs are `Gs2-Velocity-Flat-Unitree-Go2-v0` and `Gs2-Velocity-Rough-Unitree-Go2-v0`.
+- Velocity task IDs:
+  - `Gs2-Velocity-Flat-Unitree-Go2-v0`
+  - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-v0`
+  - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
 - `pre-commit run --all-files`: run Ruff, formatters, codespell, and hygiene checks.
 
 ## Coding Style & Naming Conventions

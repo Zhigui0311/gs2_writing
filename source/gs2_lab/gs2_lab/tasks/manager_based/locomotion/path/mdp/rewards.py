@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from isaaclab.envs import mdp
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
 from isaaclab.assets import Articulation
@@ -127,6 +128,27 @@ def path_feet_air_time(
     last_air_time = contact_sensor.data.last_air_time[:, sensor_cfg.body_ids]
     reward = torch.sum((last_air_time - threshold) * first_contact, dim=1)
     return reward * active_mask.to(reward.dtype)
+
+
+def path_stand_still_joint_deviation_l1(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    s_threshold: float = 0.08,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize joint deviation near path completion using a hard path-length gate.
+
+    Compared with the velocity-task stand-still term (gated by near-zero velocity command),
+    this term is gated by path semantics: it activates when future window arc-length is small.
+    This makes it a terminal-phase stabilization term instead of a full-horizon posture prior.
+    """
+    if s_threshold < 0.0:
+        raise ValueError(f"Expected s_threshold >= 0.0, got {s_threshold}.")
+
+    term = _get_path_term(env, command_name)
+    stand_mask = term.window_arc_len_xy < s_threshold
+    joint_deviation = mdp.joint_deviation_l1(env, asset_cfg)
+    return joint_deviation * stand_mask.to(joint_deviation.dtype)
 
 
 def path_bump_air_time_bonus(

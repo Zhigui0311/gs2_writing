@@ -1,11 +1,13 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-This repository is an Isaac Lab extension template.
+This repository is an Isaac Lab extension focused on manager-based locomotion tasks.
 - `source/gs2_lab/gs2_lab/`: Main Python package (task registration, environment config, MDP logic, and agent configs).
+- `source/gs2_lab/gs2_lab/tasks/manager_based/locomotion/velocity/`: velocity task implementation.
+- `source/gs2_lab/gs2_lab/tasks/manager_based/locomotion/path/`: path task implementation.
 - `source/gs2_lab/config/extension.toml`: extension metadata.
 - `source/gs2_lab/docs/`: Project docs and changelog.
-- `scripts/`: Runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`).
+- `scripts/`: Runnable utilities (`list_envs.py`, `zero_agent.py`, `random_agent.py`, `rsl_rl/train.py`, `rsl_rl/play.py`, `tools/analyze_rsl_rl_log.py`, `tools/print_default_root_state.py`, `tools/print_lab_joint_body_names.py`).
 - `pyproject.toml` and `.pre-commit-config.yaml`: Lint/format/type-check settings.
 
 ## Build, Test, and Development Commands
@@ -21,10 +23,12 @@ This repository is an Isaac Lab extension template.
   - `Gs2-Velocity-Flat-Unitree-Go2-Play-v0`
   - `Gs2-Velocity-Rough-Unitree-Go2-v0`
   - `Gs2-Velocity-Rough-Unitree-Go2-Play-v0`
-  - `Gs2-Path-Flat-Unitree-Go2-v0`
-  - `Gs2-Path-Flat-Unitree-Go2-Play-v0`
   - `Gs2-Path-Walk-Unitree-Go2-v0`
+  - `Gs2-Path-Walk-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Walk-Unitree-Go2-Debug-v0`
   - `Gs2-Path-Jump-Unitree-Go2-v0`
+  - `Gs2-Path-Jump-Unitree-Go2-Play-v0`
+  - `Gs2-Path-Jump-Unitree-Go2-Debug-v0`
 - For the complete and current task list, run `python scripts/list_envs.py`.
 - `pre-commit run --all-files`: run Ruff, formatting, codespell, and repo hygiene checks.
 - `pyright source scripts`: optional static type check (configured with `typeCheckingMode = "off"` in this repo).

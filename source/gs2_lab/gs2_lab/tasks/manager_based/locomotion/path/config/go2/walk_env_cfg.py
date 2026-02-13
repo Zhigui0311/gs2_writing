@@ -14,8 +14,8 @@ from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
 
 # Curriculum schedule constants shared by path-command terms.
 CURRICULUM_NUM_STEPS_PER_ENV = 24
-CURRICULUM_STAGE_1_LEARNING_ITERATION = 300
-CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 500
+CURRICULUM_STAGE_1_LEARNING_ITERATION = 500
+CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 1000
 
 # PLAY curriculum override selector:
 # 0 -> keep inherited command ranges
@@ -183,6 +183,11 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_acc_l2.weight = -2.5e-7
 
         self.rewards.action_rate_l2.weight = -0.02
+
+        self.rewards.stand_still_joint_deviation.weight = -0.4
+        self.rewards.stand_still_joint_deviation.params["command_name"] = "base_path"
+        self.rewards.stand_still_joint_deviation.params["s_threshold"] = 0.08
+        self.rewards.stand_still_joint_deviation.params["asset_cfg"] = SceneEntityCfg("robot")
 
         self.rewards.feet_slide.weight = -0.5
         self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")

@@ -13,6 +13,7 @@ import torch
 
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
+from isaaclab.assets import Articulation
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -59,44 +60,73 @@ def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) 
     return torch.exp(-torch.square(error / std))
 
 
-def align_start_tangent_with_base_vel_xy(
+def track_ref_vel_xy_exp(
     env: ManagerBasedRLEnv,
     command_name: str,
-    num_fit_points: int = 4,
-    min_speed: float = 0.10,
+    std: float,
+    ref_step_dt: float,
+    ref_dir_steps: int,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Reward alignment between start-segment path tangent and base velocity direction in world XY."""
-    if num_fit_points < 2:
-        raise ValueError(f"Expected num_fit_points >= 2, got {num_fit_points}.")
-    if min_speed <= 0.0:
-        raise ValueError(f"Expected min_speed > 0.0, got {min_speed}.")
+    """Reward XY velocity tracking to a path-derived reference velocity in world frame.
+
+    Design note:
+    - Reference speed magnitude comes from the full waypoint window span (`window_arc_len_xy`).
+    - Reference direction comes from a shorter, local front segment (`ref_dir_steps`).
+    """
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+    if ref_step_dt <= 0.0:
+        raise ValueError(f"Expected ref_step_dt > 0.0, got {ref_step_dt}.")
 
     term = _get_path_term(env, command_name)
     num_waypoints = term.window_points_w.shape[1]
-    if num_fit_points > num_waypoints:
+    if ref_dir_steps < 2 or ref_dir_steps > num_waypoints:
         raise ValueError(
-            f"Expected num_fit_points <= available waypoints ({num_waypoints}), got {num_fit_points}."
+            f"Expected ref_dir_steps in [2, {num_waypoints}], got {ref_dir_steps}."
         )
 
-    points_xy = term.window_points_w[:, :num_fit_points, :2]
-    tangent_xy = points_xy[:, -1, :] - points_xy[:, 0, :]
-    tangent_norm = torch.linalg.norm(tangent_xy, dim=1)
+    future_arc_length = term.window_arc_len_xy
+    future_time = ref_step_dt * (num_waypoints - 1)
+    ref_vel_norm = future_arc_length / future_time
 
-    asset = env.scene["robot"]
-    vel_xy = asset.data.root_lin_vel_w[:, :2]
-    speed = torch.linalg.norm(vel_xy, dim=1)
+    ref_vel_dir = term.window_points_w[:, ref_dir_steps - 1, :2] - term.window_points_w[:, 0, :2]
+    ref_vel_dir = torch.nn.functional.normalize(ref_vel_dir, dim=1, eps=1.0e-6)
+    ref_vel_w = ref_vel_norm.unsqueeze(1) * ref_vel_dir
 
-    eps = 1.0e-6
-    tangent_hat = tangent_xy / tangent_norm.unsqueeze(1).clamp_min(eps)
-    vel_hat = vel_xy / speed.unsqueeze(1).clamp_min(eps)
+    robot: Articulation = env.scene[asset_cfg.name]
+    root_lin_vel_w = robot.data.root_lin_vel_w[:, :2]
 
-    cosine = torch.sum(tangent_hat * vel_hat, dim=1)
-    reward = torch.clamp(cosine, min=0.0, max=1.0)
+    lin_vel_xy_err = ref_vel_w - root_lin_vel_w
+    lin_vel_xy_err_norm = torch.linalg.norm(lin_vel_xy_err, dim=1)
+    return torch.exp(-torch.square(lin_vel_xy_err_norm / std))
 
-    valid_tangent = tangent_norm > eps
-    valid_speed = speed >= min_speed
-    valid_mask = torch.logical_and(valid_tangent, valid_speed)
-    return reward * valid_mask.to(reward.dtype)
+
+def path_feet_air_time(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    threshold: float = 0.5,
+    s_min: float = 0.08,
+) -> torch.Tensor:
+    """Reward foot air-time at touchdown when the path window still requires forward travel.
+
+    This mirrors the velocity-task air-time reward shape (can be positive or negative) while
+    replacing the command-magnitude gate with a path-aware gate based on `window_arc_len_xy`.
+    """
+    if threshold < 0.0:
+        raise ValueError(f"Expected threshold >= 0.0, got {threshold}.")
+    if s_min < 0.0:
+        raise ValueError(f"Expected s_min >= 0.0, got {s_min}.")
+
+    term = _get_path_term(env, command_name)
+    active_mask = term.window_arc_len_xy > s_min
+
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
+    last_air_time = contact_sensor.data.last_air_time[:, sensor_cfg.body_ids]
+    reward = torch.sum((last_air_time - threshold) * first_contact, dim=1)
+    return reward * active_mask.to(reward.dtype)
 
 
 def path_bump_air_time_bonus(

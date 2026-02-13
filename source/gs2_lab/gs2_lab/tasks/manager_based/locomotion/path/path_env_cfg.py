@@ -154,7 +154,7 @@ class EventCfg:
                 "y": (0.0, 0.0),
                 "z": (0.0, 0.0),
                 "roll": (0.0, 0.0),
-                "pitch": (0.0, 0.0),
+                "pitch": (0.1, 0.3),
                 "yaw": (0.0, 0.0),
             },
         },
@@ -196,10 +196,22 @@ class RewardsCfg:
         weight=MISSING,
         params={"command_name": "base_path", "std": MISSING},
     )
-    start_tangent_vel_align = RewTerm(
-        func=mdp.align_start_tangent_with_base_vel_xy,
+    track_ref_vel_xy_exp = RewTerm(
+        func=mdp.track_ref_vel_xy_exp,
         weight=MISSING,
-        params={"command_name": "base_path", "num_fit_points": MISSING, "min_speed": MISSING},
+        params={
+            "command_name": "base_path",
+            "std": MISSING,
+            "ref_step_dt": MISSING,
+            "ref_dir_steps": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    # Penalize early termination when path tracking exceeds the configured limit.
+    path_limit_termination = RewTerm(
+        func=mdp.is_terminated_term,
+        weight=MISSING,
+        params={"term_keys": "path_limit"},
     )
 
     #
@@ -226,16 +238,17 @@ class RewardsCfg:
         },
     )
 
-    # # Reward taking steps (encourage foot lift) using the contact sensor air-time signal.
-    # feet_air_time = RewTerm(
-    #     func=mdp.feet_air_time,
-    #     weight=0.125,
-    #     params={
-    #         "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
-    #         "command_name": "base_path",
-    #         "threshold": MISSING,
-    #     },
-    # )
+    # Reward foot air-time at touchdown, activated only when there is enough path span ahead.
+    path_feet_air_time = RewTerm(
+        func=mdp.path_feet_air_time,
+        weight=MISSING,
+        params={
+            "command_name": "base_path",
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
+            "threshold": MISSING,
+            "s_min": MISSING,
+        },
+    )
 
 
 @configclass

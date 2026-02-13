@@ -233,6 +233,7 @@ class WindowedPathCommand(CommandTerm):
         self.u_curr = torch.zeros(self.num_envs, device=self.device)
         self.s_curr = torch.zeros(self.num_envs, device=self.device)
         self.progress_delta = torch.zeros(self.num_envs, device=self.device)
+        self.window_arc_len_xy = torch.zeros(self.num_envs, device=self.device)
         self.cross_track_error_xy = torch.zeros(self.num_envs, device=self.device)
         self.height_error = torch.zeros(self.num_envs, device=self.device)
 
@@ -374,6 +375,7 @@ class WindowedPathCommand(CommandTerm):
         self.u_curr[env_ids_tensor] = 0.0
         self.s_curr[env_ids_tensor] = 0.0
         self.progress_delta[env_ids_tensor] = 0.0
+        self.window_arc_len_xy[env_ids_tensor] = 0.0
         self.cross_track_error_xy[env_ids_tensor] = 0.0
         self.height_error[env_ids_tensor] = 0.0
 
@@ -440,6 +442,8 @@ class WindowedPathCommand(CommandTerm):
             self.s_curr.unsqueeze(1) + self._window_offsets_s.unsqueeze(0),  # Shape: (num_envs, num_waypoints)
             self.path_len.unsqueeze(1),  # Shape: (num_envs, 1)
         )  # Result Shape: (num_envs, num_waypoints)
+        # XY arc-length span between the first and last waypoint in the current command window.
+        self.window_arc_len_xy[:] = future_s[:, -1] - future_s[:, 0]
         # Convert future arc lengths back to parametric 'u' values
         future_u = self._s_to_u(future_s)  # Shape: (num_envs, num_waypoints)
 

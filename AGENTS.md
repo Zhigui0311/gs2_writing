@@ -92,6 +92,7 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 ## Coding Guidelines
 - If a code design decision is uncertain, ask the user first instead of making the decision unilaterally.
 - Do not add extra compatibility-oriented code unless the user explicitly requests compatibility support.
+- Unless explicitly requested by the user, do not add backward-compatibility code paths or legacy fallbacks.
 - If you are uncertain about an Isaac Lab interface, use the `collaborating-with-gemini-cli` skill to inspect `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and gather relevant references.
 - You can also find many implementation examples directly in the Isaac Lab source tree.
 - Never iterate over environments with Python loops (for example, `for env_id in ...`) when computing per-env quantities.

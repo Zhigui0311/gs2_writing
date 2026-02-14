@@ -14,8 +14,8 @@ from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
 
 # Curriculum schedule constants shared by path-command terms.
 CURRICULUM_NUM_STEPS_PER_ENV = 24
-CURRICULUM_STAGE_1_LEARNING_ITERATION = 500
-CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 1000
+CURRICULUM_STAGE_1_LEARNING_ITERATION = 300
+CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 600
 
 # PLAY curriculum override selector:
 # 0 -> keep inherited command ranges
@@ -87,14 +87,14 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.5, 4.0)
         self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (2.0, 6.0)
         
-        self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["value"] = (-45.0, 45.0)
-        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["value"] = (-70.0, 70.0)
+        self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["value"] = (-90.0, 90.0)
+        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["value"] = (-170.0, 170.0)
         
         self.curriculum.control_radius_ratio_stage_1.params["modify_params"]["value"] = (0.25, 0.75)
         self.curriculum.control_radius_ratio_stage_2.params["modify_params"]["value"] = (0.2, 0.80)
         
-        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["value"] = (-25.0, 25.0)
-        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["value"] = (-45.0, 45.0)
+        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["value"] = (-60.0, 60.0)
+        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["value"] = (-120.0, 120.0)
         
         
         self.curriculum.endpoint_distance_stage_1.params["modify_params"]["learning_iteration"] = (
@@ -164,7 +164,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_z_exp.weight = 0.2
         self.rewards.track_path_z_exp.params["std"] = 0.05
 
-        self.rewards.track_ref_vel_xy_exp.weight = 0.5
+        self.rewards.track_ref_vel_xy_exp.weight = 0.1
         self.rewards.track_ref_vel_xy_exp.params["std"] = math.sqrt(0.25)
         self.rewards.track_ref_vel_xy_exp.params["ref_step_dt"] = 0.2
         self.rewards.track_ref_vel_xy_exp.params["ref_dir_steps"] = 4
@@ -184,16 +184,17 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.action_rate_l2.weight = -0.02
 
-        self.rewards.stand_still_joint_deviation.weight = -0.0
+        self.rewards.stand_still_joint_deviation.weight = -0.5
         self.rewards.stand_still_joint_deviation.params["command_name"] = "base_path"
-        self.rewards.stand_still_joint_deviation.params["s_threshold"] = 0.08
+        self.rewards.stand_still_joint_deviation.params["s_threshold"] = 0.2
+        self.rewards.stand_still_joint_deviation.params["s_softness"] = 0.5
         self.rewards.stand_still_joint_deviation.params["asset_cfg"] = SceneEntityCfg("robot")
 
         self.rewards.feet_slide.weight = -0.5
         self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.feet_slide.params["asset_cfg"] = SceneEntityCfg("robot", body_names=".*_foot")
 
-        self.rewards.path_feet_air_time.weight = 0.0
+        self.rewards.path_feet_air_time.weight = 0.3
         self.rewards.path_feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.path_feet_air_time.params["threshold"] = 0.5
         self.rewards.path_feet_air_time.params["s_min"] = 0.08

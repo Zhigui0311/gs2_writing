@@ -481,8 +481,19 @@ class WindowedPathCommand(CommandTerm):
             target_vec_e.reshape(-1, 3),
         ).reshape(self.num_envs, self.cfg.num_waypoints, 3)  # Result shape: (num_envs, num_waypoints, 3)
 
-        # Flatten the command for agent observation
-        self.command_buffer[:] = target_vec_b.reshape(self.num_envs, -1)  # Shape: (num_envs, num_waypoints * 3)
+        # Flatten the command for agent observation.
+        target_vec_b_flat = target_vec_b.reshape(self.num_envs, -1)  # Shape: (num_envs, num_waypoints * 3)
+        finite_mask = torch.isfinite(target_vec_b_flat)
+        if not torch.all(finite_mask):
+            invalid_env_mask = ~torch.all(finite_mask, dim=1)
+            invalid_env_ids = torch.nonzero(invalid_env_mask, as_tuple=False).squeeze(-1)
+            invalid_count = int(invalid_env_ids.numel())
+            raise RuntimeError(
+                "Non-finite values detected in command_buffer candidate. "
+                f"invalid_env_count={invalid_count}, "
+                f"invalid_env_ids={invalid_env_ids.tolist()[:32]}"
+            )
+        self.command_buffer[:] = target_vec_b_flat
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:

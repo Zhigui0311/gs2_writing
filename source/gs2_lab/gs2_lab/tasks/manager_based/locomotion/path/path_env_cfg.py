@@ -234,6 +234,7 @@ class RewardsCfg:
         params={
             "command_name": "base_path",
             "s_threshold": MISSING,
+            "s_softness": MISSING,
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )

@@ -134,21 +134,29 @@ def path_stand_still_joint_deviation_l1(
     env: ManagerBasedRLEnv,
     command_name: str,
     s_threshold: float = 0.08,
+    s_softness: float = 0.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Penalize joint deviation near path completion using a hard path-length gate.
+    """Penalize joint deviation near path completion using a path-length gate.
 
     Compared with the velocity-task stand-still term (gated by near-zero velocity command),
     this term is gated by path semantics: it activates when future window arc-length is small.
     This makes it a terminal-phase stabilization term instead of a full-horizon posture prior.
+
+    - If `s_softness > 0`, use a smooth sigmoid gate around `s_threshold`.
+    - Otherwise, fall back to the original hard gate for backward-compatible behavior.
     """
     if s_threshold < 0.0:
         raise ValueError(f"Expected s_threshold >= 0.0, got {s_threshold}.")
 
     term = _get_path_term(env, command_name)
-    stand_mask = term.window_arc_len_xy < s_threshold
+    if s_softness > 0.0:
+        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len_xy) / s_softness)
+    else:
+        stand_gate = (term.window_arc_len_xy < s_threshold).to(term.window_arc_len_xy.dtype)
+
     joint_deviation = mdp.joint_deviation_l1(env, asset_cfg)
-    return joint_deviation * stand_mask.to(joint_deviation.dtype)
+    return joint_deviation * stand_gate.to(joint_deviation.dtype)
 
 
 def path_bump_air_time_bonus(

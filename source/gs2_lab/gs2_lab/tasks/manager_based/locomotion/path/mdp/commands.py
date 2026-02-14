@@ -133,7 +133,7 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
 
 
 class WindowedPathCommand(CommandTerm):
-    """Generate one Bezier path at reset and expose future waypoint windows."""
+    """Generate one Bezier path at each resample and expose future waypoint windows."""
 
     cfg: WindowedPathCommandCfg
 
@@ -206,9 +206,14 @@ class WindowedPathCommand(CommandTerm):
                 f"{self.cfg.path_base_height_range}."
             )
 
-        self._window_offsets_s = (
-            torch.arange(self.cfg.num_waypoints, device=self.device, dtype=torch.float) * self.cfg.waypoint_spacing
-        )
+        spacing_min, spacing_max = self.cfg.waypoint_spacing_range_m
+        if spacing_min <= 0.0 or spacing_min > spacing_max:
+            raise ValueError(
+                "Expected waypoint_spacing_range_m to satisfy 0 < min <= max, got "
+                f"{self.cfg.waypoint_spacing_range_m}."
+            )
+
+        self._waypoint_index = torch.arange(self.cfg.num_waypoints, device=self.device, dtype=torch.float)
         self._arc_u_1d = torch.linspace(0.0, 1.0, self.cfg.arc_lut_size, device=self.device)
         self._anchor_u_1d = torch.linspace(0.0, 1.0, self.cfg.projection_anchor_count, device=self.device)
         self._debug_u_1d = torch.linspace(0.0, 1.0, self.cfg.debug_path_points, device=self.device)
@@ -236,6 +241,7 @@ class WindowedPathCommand(CommandTerm):
         self.window_arc_len_xy = torch.zeros(self.num_envs, device=self.device)
         self.cross_track_error_xy = torch.zeros(self.num_envs, device=self.device)
         self.height_error = torch.zeros(self.num_envs, device=self.device)
+        self.waypoint_spacing_env = torch.full((self.num_envs,), spacing_min, device=self.device)
 
         self._path_z0 = torch.zeros(self.num_envs, device=self.device)
 
@@ -262,7 +268,7 @@ class WindowedPathCommand(CommandTerm):
         msg = "WindowedPathCommand:\n"
         msg += f"\tCommand dimension: {tuple(self.command.shape[1:])}\n"
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}\n"
-        msg += f"\tWaypoints: {self.cfg.num_waypoints}, spacing: {self.cfg.waypoint_spacing} m\n"
+        msg += f"\tWaypoints: {self.cfg.num_waypoints}, spacing_range: {self.cfg.waypoint_spacing_range_m} m\n"
         msg += f"\tEndpoint distance range: {self.cfg.endpoint_distance_range_m} m\n"
         msg += f"\tSampling half extents xy: {tuple(self._sampling_half_extent_xy.tolist())}"
         return msg
@@ -280,6 +286,11 @@ class WindowedPathCommand(CommandTerm):
         env_ids_tensor = self._resolve_env_ids(env_ids)
         if env_ids_tensor.numel() == 0:
             return
+
+        spacing_min, spacing_max = self.cfg.waypoint_spacing_range_m
+        self.waypoint_spacing_env[env_ids_tensor] = torch.empty(env_ids_tensor.numel(), device=self.device).uniform_(
+            spacing_min, spacing_max
+        )
 
         env_origins = self._env.scene.env_origins[env_ids_tensor]
         start_pos_w = self.robot.data.root_pos_w[env_ids_tensor, :3].clone()
@@ -337,13 +348,9 @@ class WindowedPathCommand(CommandTerm):
         self._arc_s_lut[env_ids_tensor] = s_lut
         self.path_len[env_ids_tensor] = path_len
 
-        is_reset_resample = self.command_counter[env_ids_tensor] == 0
-        if torch.any(is_reset_resample):
-            reset_env_ids = env_ids_tensor[is_reset_resample]
-            num_reset_envs = int(is_reset_resample.sum().item())
-            self._path_z0[reset_env_ids] = torch.empty(num_reset_envs, device=self.device).uniform_(
-                *self.cfg.path_base_height_range
-            )
+        self._path_z0[env_ids_tensor] = torch.empty(env_ids_tensor.numel(), device=self.device).uniform_(
+            *self.cfg.path_base_height_range
+        )
         self._z_signed_amplitudes[env_ids_tensor] = signed_amp
         self._z_event_centers[env_ids_tensor] = centers
         self._z_event_lengths[env_ids_tensor] = lengths
@@ -438,8 +445,9 @@ class WindowedPathCommand(CommandTerm):
 
         # Determine future waypoints in terms of arc length
         # Clamps future arc lengths to not exceed the total path length
+        window_offsets_s = self.waypoint_spacing_env.unsqueeze(1) * self._waypoint_index.unsqueeze(0)
         future_s = torch.minimum(
-            self.s_curr.unsqueeze(1) + self._window_offsets_s.unsqueeze(0),  # Shape: (num_envs, num_waypoints)
+            self.s_curr.unsqueeze(1) + window_offsets_s,  # Shape: (num_envs, num_waypoints)
             self.path_len.unsqueeze(1),  # Shape: (num_envs, 1)
         )  # Result Shape: (num_envs, num_waypoints)
         # XY arc-length span between the first and last waypoint in the current command window.
@@ -978,8 +986,8 @@ class WindowedPathCommandCfg(CommandTermCfg):
 
     num_waypoints: int = 12
     """Number of future waypoints provided to the agent."""
-    waypoint_spacing: float = 0.10
-    """Spacing between consecutive waypoints in meters."""
+    waypoint_spacing_range_m: tuple[float, float] = (0.10, 0.10)
+    """Range [min, max] in meters for per-environment waypoint spacing sampled on each resample."""
 
     arc_lut_size: int = 33
     """Size of the arc-length look-up table. Larger values increase precision but also memory."""
@@ -1012,7 +1020,7 @@ class WindowedPathCommandCfg(CommandTermCfg):
     """Number of negative dip events to add along the path. Set to 0 for no dips."""
     path_base_height_range: tuple[float, float] = (0.28, 0.34)
     """Range [min, max] in meters for path base height in env-frame absolute Z.
-    Sampled independently per environment at reset and held constant during the episode."""
+    Sampled independently per environment on each command resample."""
 
     bump_amplitude_range: tuple[float, float] = (0.20, 0.30)
     """Range [min, max] for the amplitude of bump events in meters."""

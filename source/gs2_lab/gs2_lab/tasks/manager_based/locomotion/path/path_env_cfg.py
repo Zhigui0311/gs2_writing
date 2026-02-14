@@ -86,7 +86,7 @@ class CommandsCfg:
         resampling_time_range=MISSING,
         debug_vis=MISSING,
         num_waypoints=MISSING,
-        waypoint_spacing=MISSING,
+        waypoint_spacing_range_m=MISSING,
         endpoint_distance_range_m=MISSING,
         endpoint_delta_theta_deg_range=MISSING,
         control_radius_ratio_range=MISSING,
@@ -233,8 +233,8 @@ class RewardsCfg:
         weight=MISSING,
         params={
             "command_name": "base_path",
-            "s_threshold": MISSING,
-            "s_softness": MISSING,
+            "s_threshold_spacing_ratio": MISSING,
+            "s_softness_spacing_ratio": MISSING,
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )
@@ -257,7 +257,7 @@ class RewardsCfg:
             "command_name": "base_path",
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
             "threshold": MISSING,
-            "s_min": MISSING,
+            "s_min_spacing_ratio": MISSING,
         },
     )
 

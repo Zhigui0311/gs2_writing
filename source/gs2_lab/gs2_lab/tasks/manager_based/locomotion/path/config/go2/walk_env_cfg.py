@@ -21,7 +21,7 @@ CURRICULUM_STAGE_2_DISTANCE_LEARNING_ITERATION = 600
 # 0 -> keep inherited command ranges
 # 1 -> force stage-1 ranges
 # 2 -> force stage-2 ranges
-PLAY_CURRICULUM_STAGE = 2
+PLAY_CURRICULUM_STAGE = 1
 
 
 @configclass
@@ -61,11 +61,11 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.resampling_time_range = (1.0e9, 1.0e9)
         self.commands.base_path.debug_vis = False
         self.commands.base_path.num_waypoints = 12
-        self.commands.base_path.waypoint_spacing = 0.10
+        self.commands.base_path.waypoint_spacing_range_m = (0.05, 0.40)
         self.commands.base_path.endpoint_distance_range_m = (0.0, 2.0)
-        self.commands.base_path.endpoint_delta_theta_deg_range = (-10.0, 10.0)
+        self.commands.base_path.endpoint_delta_theta_deg_range = (-45.0, 45.0)
         self.commands.base_path.control_radius_ratio_range = (0.3, 0.7)
-        self.commands.base_path.control_delta_theta_deg_range = (-10.0, 10.0)
+        self.commands.base_path.control_delta_theta_deg_range = (-45.0, 45.0)
         self.commands.base_path.arc_lut_size = 33
         self.commands.base_path.projection_anchor_count = 17
         self.commands.base_path.projection_newton_iters = 2
@@ -84,17 +84,17 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.event_u_max = 0.75
         self.commands.base_path.event_min_separation_u = 0.15
 
-        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.5, 4.0)
-        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (2.0, 6.0)
+        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.0, 4.0)
+        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (0.0, 6.0)
         
         self.curriculum.endpoint_delta_theta_stage_1.params["modify_params"]["value"] = (-90.0, 90.0)
-        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["value"] = (-170.0, 170.0)
+        self.curriculum.endpoint_delta_theta_stage_2.params["modify_params"]["value"] = (-180.0, 180.0)
         
         self.curriculum.control_radius_ratio_stage_1.params["modify_params"]["value"] = (0.25, 0.75)
         self.curriculum.control_radius_ratio_stage_2.params["modify_params"]["value"] = (0.2, 0.80)
         
-        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["value"] = (-60.0, 60.0)
-        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["value"] = (-120.0, 120.0)
+        self.curriculum.control_delta_theta_stage_1.params["modify_params"]["value"] = (-90.0, 90.0)
+        self.curriculum.control_delta_theta_stage_2.params["modify_params"]["value"] = (-180.0, 180.0)
         
         
         self.curriculum.endpoint_distance_stage_1.params["modify_params"]["learning_iteration"] = (
@@ -186,8 +186,8 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.stand_still_joint_deviation.weight = -0.5
         self.rewards.stand_still_joint_deviation.params["command_name"] = "base_path"
-        self.rewards.stand_still_joint_deviation.params["s_threshold"] = 0.2
-        self.rewards.stand_still_joint_deviation.params["s_softness"] = 0.5
+        self.rewards.stand_still_joint_deviation.params["s_threshold_spacing_ratio"] = 2.0
+        self.rewards.stand_still_joint_deviation.params["s_softness_spacing_ratio"] = 5.0
         self.rewards.stand_still_joint_deviation.params["asset_cfg"] = SceneEntityCfg("robot")
 
         self.rewards.feet_slide.weight = -0.5
@@ -197,7 +197,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.path_feet_air_time.weight = 0.3
         self.rewards.path_feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.path_feet_air_time.params["threshold"] = 0.5
-        self.rewards.path_feet_air_time.params["s_min"] = 0.08
+        self.rewards.path_feet_air_time.params["s_min_spacing_ratio"] = 0.8
 
         #
         # Terminations (Go2 walk): explicitly set termination params here.

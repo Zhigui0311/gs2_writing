@@ -72,7 +72,7 @@ def track_ref_vel_xy_exp(
     """Reward XY velocity tracking to a path-derived reference velocity in world frame.
 
     Design note:
-    - Reference speed magnitude comes from the full waypoint window span (`window_arc_len_xy`).
+    - Reference speed magnitude scales linearly with per-env waypoint spacing.
     - Reference direction comes from a shorter, local front segment (`ref_dir_steps`).
     """
     if std <= 0.0:
@@ -87,9 +87,7 @@ def track_ref_vel_xy_exp(
             f"Expected ref_dir_steps in [2, {num_waypoints}], got {ref_dir_steps}."
         )
 
-    future_arc_length = term.window_arc_len_xy
-    future_time = ref_step_dt * (num_waypoints - 1)
-    ref_vel_norm = future_arc_length / future_time
+    ref_vel_norm = term.waypoint_spacing_env / ref_step_dt
 
     ref_vel_dir = term.window_points_w[:, ref_dir_steps - 1, :2] - term.window_points_w[:, 0, :2]
     ref_vel_dir = torch.nn.functional.normalize(ref_vel_dir, dim=1, eps=1.0e-6)
@@ -108,7 +106,7 @@ def path_feet_air_time(
     command_name: str,
     sensor_cfg: SceneEntityCfg,
     threshold: float = 0.5,
-    s_min: float = 0.08,
+    s_min_spacing_ratio: float = 0.8,
 ) -> torch.Tensor:
     """Reward foot air-time at touchdown when the path window still requires forward travel.
 
@@ -117,10 +115,11 @@ def path_feet_air_time(
     """
     if threshold < 0.0:
         raise ValueError(f"Expected threshold >= 0.0, got {threshold}.")
-    if s_min < 0.0:
-        raise ValueError(f"Expected s_min >= 0.0, got {s_min}.")
+    if s_min_spacing_ratio < 0.0:
+        raise ValueError(f"Expected s_min_spacing_ratio >= 0.0, got {s_min_spacing_ratio}.")
 
     term = _get_path_term(env, command_name)
+    s_min = s_min_spacing_ratio * term.waypoint_spacing_env
     active_mask = term.window_arc_len_xy > s_min
 
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
@@ -133,8 +132,8 @@ def path_feet_air_time(
 def path_stand_still_joint_deviation_l1(
     env: ManagerBasedRLEnv,
     command_name: str,
-    s_threshold: float = 0.08,
-    s_softness: float = 0.0,
+    s_threshold_spacing_ratio: float = 2.0,
+    s_softness_spacing_ratio: float = 0.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """Penalize joint deviation near path completion using a path-length gate.
@@ -143,15 +142,19 @@ def path_stand_still_joint_deviation_l1(
     this term is gated by path semantics: it activates when future window arc-length is small.
     This makes it a terminal-phase stabilization term instead of a full-horizon posture prior.
 
-    - If `s_softness > 0`, use a smooth sigmoid gate around `s_threshold`.
-    - Otherwise, fall back to the original hard gate for backward-compatible behavior.
+    - If `s_softness_spacing_ratio > 0`, use a smooth sigmoid gate.
+    - Otherwise, use a hard threshold gate.
     """
-    if s_threshold < 0.0:
-        raise ValueError(f"Expected s_threshold >= 0.0, got {s_threshold}.")
+    if s_threshold_spacing_ratio < 0.0:
+        raise ValueError(f"Expected s_threshold_spacing_ratio >= 0.0, got {s_threshold_spacing_ratio}.")
+    if s_softness_spacing_ratio < 0.0:
+        raise ValueError(f"Expected s_softness_spacing_ratio >= 0.0, got {s_softness_spacing_ratio}.")
 
     term = _get_path_term(env, command_name)
-    if s_softness > 0.0:
-        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len_xy) / s_softness)
+    s_threshold = s_threshold_spacing_ratio * term.waypoint_spacing_env
+    if s_softness_spacing_ratio > 0.0:
+        s_softness = s_softness_spacing_ratio * term.waypoint_spacing_env
+        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len_xy) / torch.clamp_min(s_softness, 1.0e-6))
     else:
         stand_gate = (term.window_arc_len_xy < s_threshold).to(term.window_arc_len_xy.dtype)
 

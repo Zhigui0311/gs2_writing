@@ -52,6 +52,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         # }
 
         self.actions.joint_pos.scale = 0.25
+        self.episode_length_s = 14.0
 
         #
         # Commands (Go2 walk): explicitly set all command parameters here.
@@ -61,7 +62,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.resampling_time_range = (1.0e9, 1.0e9)
         self.commands.base_path.debug_vis = False
         self.commands.base_path.num_waypoints = 12
-        self.commands.base_path.waypoint_spacing_range_m = (0.05, 0.40)
+        self.commands.base_path.waypoint_spacing_range_m = (0.02, 0.40)
         self.commands.base_path.endpoint_distance_range_m = (0.0, 2.0)
         self.commands.base_path.endpoint_delta_theta_deg_range = (-45.0, 45.0)
         self.commands.base_path.control_radius_ratio_range = (0.3, 0.7)
@@ -156,7 +157,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
 
         # -- task
         self.rewards.path_progress.weight = 10.0
-        self.rewards.path_progress.params["delta_s_scale"] = 0.01
+        self.rewards.path_progress.params["delta_s_scale"] = 0.02
 
         self.rewards.track_path_xy_exp.weight = 0.2
         self.rewards.track_path_xy_exp.params["std"] = 0.2
@@ -164,10 +165,13 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_z_exp.weight = 0.2
         self.rewards.track_path_z_exp.params["std"] = 0.05
 
-        self.rewards.track_ref_vel_xy_exp.weight = 0.1
+        self.rewards.track_ref_vel_xy_exp.weight = 1.0
         self.rewards.track_ref_vel_xy_exp.params["std"] = math.sqrt(0.25)
         self.rewards.track_ref_vel_xy_exp.params["ref_step_dt"] = 0.2
         self.rewards.track_ref_vel_xy_exp.params["ref_dir_steps"] = 4
+
+        self.rewards.track_path_heading_tangent_exp.weight = 0.1
+        self.rewards.track_path_heading_tangent_exp.params["std"] = 0.5
         
         self.rewards.path_limit_termination.weight = -50.0
 

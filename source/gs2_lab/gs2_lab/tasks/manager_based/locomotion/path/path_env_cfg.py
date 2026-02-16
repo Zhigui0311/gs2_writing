@@ -207,6 +207,15 @@ class RewardsCfg:
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )
+    track_path_heading_tangent_exp = RewTerm(
+        func=mdp.track_path_heading_tangent_exp,
+        weight=MISSING,
+        params={
+            "command_name": "base_path",
+            "std": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
     # Penalize early termination when path tracking exceeds the configured limit.
     path_limit_termination = RewTerm(
         func=mdp.is_terminated_term,

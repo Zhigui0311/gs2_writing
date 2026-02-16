@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from isaaclab.utils.math import euler_xyz_from_quat
 from isaaclab.envs import mdp
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
@@ -99,6 +100,50 @@ def track_ref_vel_xy_exp(
     lin_vel_xy_err = ref_vel_w - root_lin_vel_w
     lin_vel_xy_err_norm = torch.linalg.norm(lin_vel_xy_err, dim=1)
     return torch.exp(-torch.square(lin_vel_xy_err_norm / std))
+
+
+def track_path_heading_tangent_exp(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    std: float,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    eps: float = 1.0e-6,
+    tangent_min_norm: float = 1.0e-6,
+) -> torch.Tensor:
+    """Reward heading alignment with the Bezier-path tangent direction using an exponential kernel."""
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+    if eps <= 0.0:
+        raise ValueError(f"Expected eps > 0.0, got {eps}.")
+    if tangent_min_norm < 0.0:
+        raise ValueError(f"Expected tangent_min_norm >= 0.0, got {tangent_min_norm}.")
+
+    term = _get_path_term(env, command_name)
+    robot: Articulation = env.scene[asset_cfg.name]
+
+    _, _, yaw = euler_xyz_from_quat(robot.data.root_quat_w)
+    heading_dir = torch.stack([torch.cos(yaw), torch.sin(yaw)], dim=1)
+
+    p0_xy, p1_xy, p2_xy = term.bezier_control_points_xy
+    u_curr = torch.clamp(term.u_curr, 0.0, 1.0).unsqueeze(1)
+
+    tangent = 2.0 * ((1.0 - u_curr) * (p1_xy - p0_xy) + u_curr * (p2_xy - p1_xy))
+    tangent_norm = torch.linalg.norm(tangent, dim=1, keepdim=True)
+
+    chord = p2_xy - p0_xy
+    chord_norm = torch.linalg.norm(chord, dim=1, keepdim=True)
+
+    tangent_dir = tangent / torch.clamp_min(tangent_norm, eps)
+    chord_dir = chord / torch.clamp_min(chord_norm, eps)
+
+    use_chord = tangent_norm.squeeze(1) < tangent_min_norm
+    path_dir = torch.where(use_chord.unsqueeze(1), chord_dir, tangent_dir)
+
+    valid_dir = torch.logical_or(~use_chord, chord_norm.squeeze(1) >= tangent_min_norm)
+    alignment = torch.clamp(torch.sum(heading_dir * path_dir, dim=1), min=-1.0, max=1.0)
+    error = 1.0 - alignment
+    reward = torch.exp(-torch.square(error / std))
+    return reward * valid_dir.to(reward.dtype)
 
 
 def path_feet_air_time(

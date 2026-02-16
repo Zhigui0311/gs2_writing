@@ -277,6 +277,11 @@ class WindowedPathCommand(CommandTerm):
     def command(self) -> torch.Tensor:
         return self.command_buffer
 
+    @property
+    def bezier_control_points_xy(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Quadratic Bezier control points (P0, P1, P2) in env-frame XY."""
+        return self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy
+
     def _update_metrics(self):
         self.metrics["cross_track_error_xy"] += self.cross_track_error_xy
         self.metrics["height_error"] += self.height_error.abs()

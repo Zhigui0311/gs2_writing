@@ -152,6 +152,8 @@ class WindowedPathCommand(CommandTerm):
             raise ValueError(f"Expected projection_newton_iters >= 0, got {self.cfg.projection_newton_iters}.")
         if self.cfg.projection_eps <= 0.0:
             raise ValueError(f"Expected projection_eps > 0, got {self.cfg.projection_eps}.")
+        if self.cfg.projection_z_weight <= 0.0:
+            raise ValueError(f"Expected projection_z_weight > 0, got {self.cfg.projection_z_weight}.")
         if self.cfg.debug_path_points < 2:
             raise ValueError(f"Expected debug_path_points >= 2, got {self.cfg.debug_path_points}.")
         if self.cfg.debug_vis_env_limit == 0 or self.cfg.debug_vis_env_limit < -1:
@@ -168,15 +170,15 @@ class WindowedPathCommand(CommandTerm):
                 f"{self.cfg.endpoint_distance_range_m}."
             )
         endpoint_theta_min, endpoint_theta_max = self.cfg.endpoint_delta_theta_deg_range
-        if endpoint_theta_min >= endpoint_theta_max:
+        if endpoint_theta_min > endpoint_theta_max:
             raise ValueError(
-                "Expected endpoint_delta_theta_deg_range to satisfy min < max, got "
+                "Expected endpoint_delta_theta_deg_range to satisfy min <= max, got "
                 f"{self.cfg.endpoint_delta_theta_deg_range}."
             )
         control_theta_min, control_theta_max = self.cfg.control_delta_theta_deg_range
-        if control_theta_min >= control_theta_max:
+        if control_theta_min > control_theta_max:
             raise ValueError(
-                "Expected control_delta_theta_deg_range to satisfy min < max, got "
+                "Expected control_delta_theta_deg_range to satisfy min <= max, got "
                 f"{self.cfg.control_delta_theta_deg_range}."
             )
         control_ratio_min, control_ratio_max = self.cfg.control_radius_ratio_range
@@ -238,7 +240,7 @@ class WindowedPathCommand(CommandTerm):
         self.u_curr = torch.zeros(self.num_envs, device=self.device)
         self.s_curr = torch.zeros(self.num_envs, device=self.device)
         self.progress_delta = torch.zeros(self.num_envs, device=self.device)
-        self.window_arc_len_xy = torch.zeros(self.num_envs, device=self.device)
+        self.window_arc_len = torch.zeros(self.num_envs, device=self.device)
         self.cross_track_error_xy = torch.zeros(self.num_envs, device=self.device)
         self.height_error = torch.zeros(self.num_envs, device=self.device)
         self.waypoint_spacing_env = torch.full((self.num_envs,), spacing_min, device=self.device)
@@ -312,7 +314,9 @@ class WindowedPathCommand(CommandTerm):
 
         num_envs = env_ids_tensor.numel()
         control_xy, end_xy = self._sample_path_control_and_end_points_batch(start_xy, start_yaw)
-        s_lut, path_len = self._build_arc_length_lut_batch(start_xy, control_xy, end_xy)
+        s_lut, path_len = self._build_arc_length_lut_batch(
+            start_xy, control_xy, end_xy, signed_amp, centers, lengths, num_events
+        )
         valid = self._is_valid_sample(control_xy, end_xy, path_len)
 
         local_retries = torch.zeros(num_envs, device=self.device)
@@ -329,7 +333,15 @@ class WindowedPathCommand(CommandTerm):
             end_xy[bad_mask] = end_new
 
             # Re-build arc length LUT and path length for newly sampled paths
-            s_lut_new, path_len_new = self._build_arc_length_lut_batch(start_xy[bad_mask], control_new, end_new)
+            s_lut_new, path_len_new = self._build_arc_length_lut_batch(
+                start_xy[bad_mask],
+                control_new,
+                end_new,
+                signed_amp[bad_mask],
+                centers[bad_mask],
+                lengths[bad_mask],
+                num_events[bad_mask],
+            )
             s_lut[bad_mask] = s_lut_new
             path_len[bad_mask] = path_len_new
             # Re-evaluate validity of these paths
@@ -387,7 +399,7 @@ class WindowedPathCommand(CommandTerm):
         self.u_curr[env_ids_tensor] = 0.0
         self.s_curr[env_ids_tensor] = 0.0
         self.progress_delta[env_ids_tensor] = 0.0
-        self.window_arc_len_xy[env_ids_tensor] = 0.0
+        self.window_arc_len[env_ids_tensor] = 0.0
         self.cross_track_error_xy[env_ids_tensor] = 0.0
         self.height_error[env_ids_tensor] = 0.0
 
@@ -401,7 +413,7 @@ class WindowedPathCommand(CommandTerm):
 
         This function performs several key steps:
         1. Retrieves the robot's current pose in the world and converts it to the environment frame.
-        2. Projects the robot's current XY position onto the Bezier path to find the closest point
+        2. Projects the robot's current 3D position onto the 3D path to find the closest point
            and its corresponding parametric 'u' value and arc length 's'. It enforces non-decreasing
            progress along the path.
         3. Calculates cross-track (XY) and height (Z) errors, as well as progress along the path.
@@ -417,9 +429,9 @@ class WindowedPathCommand(CommandTerm):
         root_pos_e = root_pos_w - env_origins  # Shape: (num_envs, 3) (environment frame)
         root_quat_w = self.robot.data.root_quat_w  # Shape: (num_envs, 4) (world frame)
 
-        # Project robot's current XY position onto the path
+        # Project robot's current 3D position onto the path
         root_xy = root_pos_e[:, :2]  # Shape: (num_envs, 2)
-        u_proj = self._project_to_curve(root_xy)  # Shape: (num_envs,)
+        u_proj = self._project_to_curve(root_pos_e[:, :3])  # Shape: (num_envs,)
 
         # Ensure non-decreasing progress along the path (robot can't go backwards)
         # Clamps u_proj between 0 and 1, and ensures it's >= self.u_curr
@@ -455,8 +467,7 @@ class WindowedPathCommand(CommandTerm):
             self.s_curr.unsqueeze(1) + window_offsets_s,  # Shape: (num_envs, num_waypoints)
             self.path_len.unsqueeze(1),  # Shape: (num_envs, 1)
         )  # Result Shape: (num_envs, num_waypoints)
-        # XY arc-length span between the first and last waypoint in the current command window.
-        self.window_arc_len_xy[:] = future_s[:, -1] - future_s[:, 0]
+        self.window_arc_len[:] = future_s[:, -1] - future_s[:, 0]
         # Convert future arc lengths back to parametric 'u' values
         future_u = self._s_to_u(future_s)  # Shape: (num_envs, num_waypoints)
 
@@ -579,7 +590,6 @@ class WindowedPathCommand(CommandTerm):
 
         endpoint_dist_min, endpoint_dist_max = self.cfg.endpoint_distance_range_m
         endpoint_dist = torch.empty(num_envs, device=self.device).uniform_(endpoint_dist_min, endpoint_dist_max)
-        endpoint_dist = torch.clamp(endpoint_dist, min=1.0e-4)
 
         endpoint_theta_min, endpoint_theta_max = self.cfg.endpoint_delta_theta_deg_range
         endpoint_delta_theta = torch.empty(num_envs, device=self.device).uniform_(
@@ -624,41 +634,56 @@ class WindowedPathCommand(CommandTerm):
         p0_xy: torch.Tensor,
         p1_xy: torch.Tensor,
         p2_xy: torch.Tensor,
+        signed_amplitudes: torch.Tensor,
+        event_centers: torch.Tensor,
+        event_lengths: torch.Tensor,
+        num_events: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Builds an arc length look-up table (LUT) for a batch of Bezier curves.
+        """Build a 3D arc-length look-up table (LUT) for a batch of paths.
 
-        Since Bezier curves are not arc-length parameterized, this function numerically
-        integrates the curve's speed profile to create a mapping from the parametric
-        variable 'u' to the actual physical arc length 's'. This LUT is crucial for
-        tasks like re-parameterizing the curve by arc length or determining the total
-        length of the path.
+        The path is defined by XY quadratic Bezier geometry and a parametric Z profile.
+        This function numerically integrates the 3D speed profile to map parametric
+        variable 'u' to physical arc length 's'.
 
         Args:
             p0_xy: Tensor of shape (num_envs, 2) containing the 2D start points (P0) of the Bezier curves.
             p1_xy: Tensor of shape (num_envs, 2) containing the 2D control points (P1) of the Bezier curves.
             p2_xy: Tensor of shape (num_envs, 2) containing the 2D end points (P2) of the Bezier curves.
+            signed_amplitudes: Signed event amplitudes of shape (num_envs, max_events).
+            event_centers: Event centers in 'u' of shape (num_envs, max_events).
+            event_lengths: Event lengths in 'u' of shape (num_envs, max_events).
+            num_events: Active event counts of shape (num_envs,).
 
         Returns:
             A tuple containing:
             - s_lut: A Tensor of shape (num_envs, arc_lut_size) representing the
                      cumulative arc length at each sampled 'u' value for each curve.
-            - path_len: A Tensor of shape (num_envs,) containing the total arc length
-                        of each Bezier curve.
+            - path_len: A Tensor of shape (num_envs,) containing the total 3D arc length
+                        of each path.
         """
-        # 1. Compute tangent vectors (derivative w.r.t u) at sampled points.
-        #    This represents the "velocity" vector along the curve.
-        d1 = self._evaluate_bezier_d1_xy(p0_xy, p1_xy, p2_xy, self._arc_u_1d.unsqueeze(0).expand(p0_xy.shape[0], -1))
+        # 1. XY tangent vectors along the quadratic Bezier path.
+        d1_xy = self._evaluate_bezier_d1_xy(
+            p0_xy, p1_xy, p2_xy, self._arc_u_1d.unsqueeze(0).expand(p0_xy.shape[0], -1)
+        )
 
-        # 2. Compute scalar speed (magnitude of tangent vectors).
-        #    This is ds/du.
-        speed = torch.linalg.norm(d1, dim=-1)
+        # 2. Z derivative over the same u-grid.
+        _, dz_du, _ = self._compute_z_profile_with_derivatives_batch(
+            signed_amplitudes,
+            event_centers,
+            event_lengths,
+            num_events,
+            self._arc_u_1d,
+        )
 
-        # 3. Numerical integration using the Trapezoidal Rule.
-        #    Segment Length approx = 0.5 * (v_i + v_{i+1}) * delta_u
+        # 3. 3D speed profile ds/du = sqrt(||dxy/du||^2 + (dz/du)^2).
+        speed_xy = torch.linalg.norm(d1_xy, dim=-1)
+        speed = torch.sqrt(torch.square(speed_xy) + torch.square(dz_du))
+
+        # 4. Numerical integration using the trapezoidal rule.
         du = self._arc_u_1d[1:] - self._arc_u_1d[:-1]
         seg_len = 0.5 * (speed[:, 1:] + speed[:, :-1]) * du.unsqueeze(0)
 
-        # 4. Build the Look-Up Table (LUT) by cumulative summation.
+        # 5. Build cumulative arc-length LUT.
         #    s_lut[i] stores the total distance traveled from the start to point i.
         s_lut = torch.cat(
             [torch.zeros(p0_xy.shape[0], 1, device=self.device), torch.cumsum(seg_len, dim=1)],
@@ -668,89 +693,90 @@ class WindowedPathCommand(CommandTerm):
         # Returns the full LUT and the total path length (last element).
         return s_lut, s_lut[:, -1]
 
-    def _project_to_curve(self, query_xy: torch.Tensor) -> torch.Tensor:
-        """Projects a 2D query point (e.g., robot's XY position) onto the Bezier curve.
+    def _project_to_curve(self, query_xyz: torch.Tensor) -> torch.Tensor:
+        """Project 3D query points onto the 3D path and return parametric coordinates.
 
-        This function finds the parametric 'u' value on the Bezier curve that corresponds
-        to the point closest to the given 'query_xy'. It uses a two-stage approach:
-        first, a rough approximation using anchor points, followed by a few iterations
-        of Newton's method for refinement.
-
-        Args:
-            query_xy: A Tensor of shape (num_envs, 2) representing the 2D query points
-                      (e.g., robot's XY position in the environment frame).
-
-        Returns:
-            A Tensor of shape (num_envs,) representing the parametric 'u' value (0 to 1)
-            on the Bezier curve closest to each query point.
+        The objective is a weighted squared distance in 3D:
+            J(u) = ||xy(u)-xy_q||^2 + w_z * (z(u)-z_q)^2
+        where w_z = cfg.projection_z_weight.
         """
+        if query_xyz.dim() != 2 or query_xyz.shape[1] != 3:
+            raise ValueError(f"Expected query_xyz shape (num_envs, 3), got {tuple(query_xyz.shape)}.")
+
         # --- Stage 1: Initial Approximation using Anchor Points ---
-        # Evaluate the Bezier curve at a set of pre-defined anchor 'u' values.
-        # anchor_xy shape: (num_envs, projection_anchor_count, 2)
         anchor_xy = self._evaluate_bezier_xy(
             self._bezier_p0_xy,
             self._bezier_p1_xy,
             self._bezier_p2_xy,
-            self._anchor_u_1d,  # _anchor_u_1d shape: (projection_anchor_count,)
+            self._anchor_u_1d,
         )
-        # Calculate squared distance from each query_xy to all anchor points.
-        # query_xy.unsqueeze(1) shape: (num_envs, 1, 2)
-        # anchor_sq_dist shape: (num_envs, projection_anchor_count)
-        anchor_sq_dist = torch.sum((anchor_xy - query_xy.unsqueeze(1)) ** 2, dim=-1)
-        # Find the index of the closest anchor point for each environment.
-        # anchor_idx shape: (num_envs,)
+        anchor_z_rel = self._compute_z_rel_profile_batch(
+            self._z_signed_amplitudes,
+            self._z_event_centers,
+            self._z_event_lengths,
+            self._z_num_events,
+            self._anchor_u_1d,
+        )
+        anchor_z = self._path_z0.unsqueeze(1) + anchor_z_rel
+
+        residual_xy_anchor = anchor_xy - query_xyz[:, None, :2]
+        residual_z_anchor = anchor_z - query_xyz[:, None, 2]
+        anchor_sq_dist = torch.sum(torch.square(residual_xy_anchor), dim=-1) + self.cfg.projection_z_weight * torch.square(
+            residual_z_anchor
+        )
         anchor_idx = torch.argmin(anchor_sq_dist, dim=1)
-        # Use the 'u' value of the closest anchor as the initial guess (u0).
-        # u0 shape: (num_envs,)
         u0 = self._anchor_u_1d[anchor_idx]
 
-        # --- Stage 2: Refinement using Newton's Method ---
+        # --- Stage 2: Refinement using Newton / Gauss-Newton fallback ---
         u = u0  # Current 'u' value for iteration.
-        # Pre-compute the second derivative of the Bezier curve (constant for quadratic Bezier).
-        # d2 shape: (num_envs, 2)
-        d2 = self._evaluate_bezier_d2_xy(self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy)
-        eps = self.cfg.projection_eps  # Small epsilon for numerical stability.
+        d2_xy = self._evaluate_bezier_d2_xy(self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy)
+        eps = self.cfg.projection_eps
+        z_weight = self.cfg.projection_z_weight
 
-        # Perform fixed number of Newton iterations for refinement.
         for _ in range(self.cfg.projection_newton_iters):
-            # Evaluate the point on the curve at current 'u'.
-            # b shape: (num_envs, 2)
-            b = self._evaluate_bezier_xy(
+            pos_xy = self._evaluate_bezier_xy(
                 self._bezier_p0_xy,
                 self._bezier_p1_xy,
                 self._bezier_p2_xy,
-                u.unsqueeze(1),  # u.unsqueeze(1) shape: (num_envs, 1)
+                u.unsqueeze(1),
             ).squeeze(1)
-            # Evaluate the first derivative (tangent vector) at current 'u'.
-            # d1 shape: (num_envs, 2)
-            d1 = self._evaluate_bezier_d1_xy(
+            d1_xy = self._evaluate_bezier_d1_xy(
                 self._bezier_p0_xy, self._bezier_p1_xy, self._bezier_p2_xy, u.unsqueeze(1)
             ).squeeze(1)
-            # Calculate the residual vector from the query point to the point on the curve.
-            # residual shape: (num_envs, 2)
-            residual = b - query_xy
+            z_rel, dz_du, d2z_du2 = self._compute_z_profile_with_derivatives_batch(
+                self._z_signed_amplitudes,
+                self._z_event_centers,
+                self._z_event_lengths,
+                self._z_num_events,
+                u.unsqueeze(1),
+            )
+            pos_z = self._path_z0 + z_rel.squeeze(1)
+            dz_du = dz_du.squeeze(1)
+            d2z_du2 = d2z_du2.squeeze(1)
 
-            # Compute 'g' and 'h' for Newton's method.
-            # g is effectively the dot product of residual and tangent: residual . d1 = 0 at closest point.
-            # g shape: (num_envs,)
-            g = torch.sum(residual * d1, dim=1)
-            # h is the derivative of g with respect to u.
-            # h shape: (num_envs,)
-            h = torch.sum(d1 * d1, dim=1) + torch.sum(residual * d2, dim=1)
+            residual_xy = pos_xy - query_xyz[:, :2]
+            residual_z = pos_z - query_xyz[:, 2]
 
-            # Denominator for Newton's update, with numerical stability against near-zero 'h'.
+            g = torch.sum(residual_xy * d1_xy, dim=1) + z_weight * residual_z * dz_du
+
+            h_newton = (
+                torch.sum(d1_xy * d1_xy, dim=1)
+                + torch.sum(residual_xy * d2_xy, dim=1)
+                + z_weight * (torch.square(dz_du) + residual_z * d2z_du2)
+            )
+            h_gn = torch.sum(d1_xy * d1_xy, dim=1) + z_weight * torch.square(dz_du)
+
+            use_newton = torch.logical_and(torch.isfinite(h_newton), torch.abs(h_newton) >= eps)
+            h = torch.where(use_newton, h_newton, h_gn)
             denom = torch.where(
                 torch.abs(h) >= eps,
                 h,
                 torch.where(h >= 0.0, torch.full_like(h, eps), torch.full_like(h, -eps)),
             )
-            # Newton's step: u_new = u - g / h. Clamp to [0, 1] range.
-            # u_new shape: (num_envs,)
             u_new = torch.clamp(u - g / denom, 0.0, 1.0)
-            # Update 'u', handling potential NaN/inf results by falling back to current 'u' (or u0).
-            u = torch.where(torch.isfinite(u_new), u_new, u0)  # Robustness check
+            u = torch.where(torch.isfinite(u_new), u_new, u0)
 
-        return u  # Final refined 'u' value.
+        return u
 
     def _u_to_s(self, u_query: torch.Tensor) -> torch.Tensor:
         """Converts parametric 'u' values to arc length 's' values using linear interpolation on the pre-computed LUT.
@@ -877,11 +903,29 @@ class WindowedPathCommand(CommandTerm):
         num_events: torch.Tensor,  # Shape: (num_envs,)
         u: torch.Tensor,  # Shape: (num_envs, num_u_points) or (num_u_points,)
     ) -> torch.Tensor:
+        z_rel, _, _ = self._compute_z_profile_with_derivatives_batch(
+            signed_amplitudes,
+            event_centers,
+            event_lengths,
+            num_events,
+            u,
+        )
+        return z_rel
+
+    def _compute_z_profile_with_derivatives_batch(
+        self,
+        signed_amplitudes: torch.Tensor,
+        event_centers: torch.Tensor,
+        event_lengths: torch.Tensor,
+        num_events: torch.Tensor,
+        u: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Computes the relative Z-height profile for a batch of paths.
 
         This function calculates the combined Z-height deviation from a flat plane
         for given parametric 'u' values, based on a set of defined events (jumps/dips).
-        Each event contributes a half-cosine shaped profile.
+        Each event contributes a half-cosine shaped profile. The function also returns
+        first and second derivatives with respect to 'u'.
 
         Args:
             signed_amplitudes: Tensor of shape (num_envs, max_events) containing the
@@ -896,8 +940,7 @@ class WindowedPathCommand(CommandTerm):
                The parametric 'u' values (from 0 to 1) at which to evaluate the Z-profile.
 
         Returns:
-            A Tensor of shape (num_envs, num_u_points) representing the relative
-            Z-height profile for each environment at each 'u' value.
+            A tuple `(z_rel, dz_du, d2z_du2)`, each with shape (num_envs, num_u_points).
         """
         num_envs = signed_amplitudes.shape[0]
         max_events = signed_amplitudes.shape[1]
@@ -905,8 +948,10 @@ class WindowedPathCommand(CommandTerm):
         # Early exit if no events are configured (flat profile)
         if max_events == 0:
             if u.dim() == 1:
-                return torch.zeros(num_envs, u.shape[0], device=self.device)  # Shape: (num_envs, num_u_points)
-            return torch.zeros(num_envs, u.shape[1], device=self.device)  # Shape: (num_envs, num_u_points)
+                zeros = torch.zeros(num_envs, u.shape[0], device=self.device)
+                return zeros, zeros, zeros
+            zeros = torch.zeros(num_envs, u.shape[1], device=self.device)
+            return zeros, zeros, zeros
 
         # Expand event properties for broadcasting with 'u'
         # Shape: (num_envs, max_events, 1)
@@ -933,11 +978,18 @@ class WindowedPathCommand(CommandTerm):
         # Create a mask for 'u' values that fall within the event's parametric range.
         # Shape: (num_envs, max_events, num_u_points)
         inside = (t.abs() <= 1.0).to(u_eval.dtype)
+        t_clamped = torch.clamp(t, -1.0, 1.0)
 
         # Compute the half-cosine shape for the jump/dip.
         # This yields 1.0 at event center (t=0) and 0.0 at event boundaries (t=-1 or t=1).
         # Shape: (num_envs, max_events, num_u_points)
-        cosine_jump = 0.5 * (1.0 + torch.cos(math.pi * torch.clamp(t, -1.0, 1.0)))
+        cosine_jump = 0.5 * (1.0 + torch.cos(math.pi * t_clamped))
+
+        # Derivatives for inside-event points.
+        # phi'(u) = -(pi/length) * sin(pi * t), where t = 2(u-center)/length.
+        # phi''(u) = -(2*pi^2/length^2) * cos(pi * t).
+        dphi_du = -(math.pi / length) * torch.sin(math.pi * t_clamped)
+        d2phi_du2 = -(2.0 * (math.pi**2) / torch.square(length)) * torch.cos(math.pi * t_clamped)
 
         # Create a mask to consider only active events for each environment.
         # If num_events[env_idx] is 3, then event_mask[env_idx, 0:3] will be 1, rest 0.
@@ -950,8 +1002,11 @@ class WindowedPathCommand(CommandTerm):
         # Combine all factors: amplitude, inside-event mask, cosine shape, and active event mask.
         # Sums contributions from all active events for each (env, u_point) pair.
         # Shape: (num_envs, max_events, num_u_points) -> (num_envs, num_u_points) after sum
-        weighted = signed_amp * inside * cosine_jump * event_mask.unsqueeze(-1)
-        return torch.sum(weighted, dim=1)
+        active_mask = inside * event_mask.unsqueeze(-1)
+        z_rel = torch.sum(signed_amp * cosine_jump * active_mask, dim=1)
+        dz_du = torch.sum(signed_amp * dphi_du * active_mask, dim=1)
+        d2z_du2 = torch.sum(signed_amp * d2phi_du2 * active_mask, dim=1)
+        return z_rel, dz_du, d2z_du2
 
     def _update_path_debug_points(self, env_ids: torch.Tensor, env_origins: torch.Tensor):
         if env_ids.numel() == 0:
@@ -1002,6 +1057,8 @@ class WindowedPathCommandCfg(CommandTermCfg):
     """Number of Newton's method iterations for refining curve projection."""
     projection_eps: float = 1.0e-6
     """Epsilon value for numerical stability in curve projection."""
+    projection_z_weight: float = 1.0
+    """Weight for the Z component in the 3D projection objective."""
     debug_path_points: int = 121
     """Number of points to sample for debugging and visualizing the full path."""
     debug_vis_env_limit: int = 16

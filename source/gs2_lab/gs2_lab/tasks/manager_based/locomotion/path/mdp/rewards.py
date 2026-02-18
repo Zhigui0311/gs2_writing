@@ -156,7 +156,7 @@ def path_feet_air_time(
     """Reward foot air-time at touchdown when the path window still requires forward travel.
 
     This mirrors the velocity-task air-time reward shape (can be positive or negative) while
-    replacing the command-magnitude gate with a path-aware gate based on `window_arc_len_xy`.
+    replacing the command-magnitude gate with a path-aware gate based on `window_arc_len`.
     """
     if threshold < 0.0:
         raise ValueError(f"Expected threshold >= 0.0, got {threshold}.")
@@ -165,7 +165,7 @@ def path_feet_air_time(
 
     term = _get_path_term(env, command_name)
     s_min = s_min_spacing_ratio * term.waypoint_spacing_env
-    active_mask = term.window_arc_len_xy > s_min
+    active_mask = term.window_arc_len > s_min
 
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
@@ -199,9 +199,9 @@ def path_stand_still_joint_deviation_l1(
     s_threshold = s_threshold_spacing_ratio * term.waypoint_spacing_env
     if s_softness_spacing_ratio > 0.0:
         s_softness = s_softness_spacing_ratio * term.waypoint_spacing_env
-        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len_xy) / torch.clamp_min(s_softness, 1.0e-6))
+        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len) / torch.clamp_min(s_softness, 1.0e-6))
     else:
-        stand_gate = (term.window_arc_len_xy < s_threshold).to(term.window_arc_len_xy.dtype)
+        stand_gate = (term.window_arc_len < s_threshold).to(term.window_arc_len.dtype)
 
     joint_deviation = mdp.joint_deviation_l1(env, asset_cfg)
     return joint_deviation * stand_gate.to(joint_deviation.dtype)

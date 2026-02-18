@@ -13,7 +13,7 @@ and expressed as **relative vectors in the robot’s yaw-aligned body frame**.
 The current implementation supports:
 
 - A **2D quadratic Bezier** centerline in the environment frame (XY).
-- An optional **vertical profile** (Z) composed of half-cosine “events” (bumps / dips) on top of a sampled base height.
+- An optional **vertical profile** (Z) composed of half-cosine “events” (jumps / dips) on top of a sampled base height.
 - Per-environment **projection/tracking metrics** (progress and path-relative errors) and optional debug visualization.
 
 ## 2) Command representation
@@ -31,10 +31,14 @@ to each waypoint, rotated into a yaw-only body frame.
 
 ### 2.2 Waypoint sampling along the path (shape-only)
 
-Waypoints are sampled using **arc-length offsets**:
+Waypoints are sampled using **arc-length offsets**, but the spacing is not a fixed constant.
 
-- Offsets: `offset_s[i] = i * waypoint_spacing`, with `waypoint_spacing = 0.10 m`
-- The window therefore spans `(num_waypoints - 1) * waypoint_spacing = 1.1 m` ahead (including the 0-offset point).
+- Spacing: each environment draws a `waypoint_spacing` uniformly from `waypoint_spacing_range_m`, which is
+  `(0.02, 0.40) m` for the Go2 walk config. That spacing is held steady for the life of the current path and
+  is resampled only when the command term regenerates the path.
+- Offsets: `offset_s[i] = i * waypoint_spacing` with the sampled spacing.
+- As a consequence, the window spans `(num_waypoints - 1) * waypoint_spacing` ahead, so the total look-ahead
+  distance varies between roughly `0.22 m` and `4.4 m` depending on the draw (and the number of waypoints).
 
 Internally:
 
@@ -60,39 +64,31 @@ explicit yaw command channels.
 
 ### 3.1 Planar centerline (quadratic Bezier in env frame)
 
-At (re)sample time, a single path is created per environment:
+At resample time each environment generates a single Bezier path and keeps it for the episode (`resampling_time_range=(1e9, 1e9)`).
 
-- `p0_xy`: robot base XY at sampling time (in environment frame).
-- `p1_xy`: control point sampled inside terrain bounds (polar sampling inside a bounding box).
-- `p2_xy`: end point sampled inside terrain bounds (also polar sampling).
+- `p0_xy`: robot base XY at sampling time (env frame).
+- `p1_xy`: control point sampled inside the terrain sampling region using polar offsets.
+- `p2_xy`: end point determined by `endpoint_distance_range_m = (0.0, 2.0)` and rotated by `endpoint_delta_theta_deg_range = (-45.0, 45.0)`.
+- Control radius ratio is sampled from `control_radius_ratio_range = (0.3, 0.7)` and combined with `control_delta_theta_deg_range = (-45.0, 45.0)` to set the control point direction.
 
-An **arc-length LUT** is built by uniformly sampling the Bezier parameter `u` (`arc_lut_size = 33`) and summing segment
-lengths. If the resulting `path_len` is shorter than `path_length_m = 6.0 m`, the control/end points are resampled up
-to `path_resample_retry_limit = 16`.
+An **arc-length LUT** with `arc_lut_size = 33` entries is created, and samples are validated so the control/end points stay within the inferred sampling region (derived from the terrain spacing). Invalid candidates are retried up to `path_resample_retry_limit = 16`.
 
-### 3.2 Vertical profile (base height + bump/dip events)
+### 3.2 Vertical profile (base height + optional jump/dip events)
 
-The vertical profile is evaluated as:
+- Base height `z0` is drawn once from `path_base_height_range = (0.28, 0.34) m`.
+- `FlatTerrainPathRuleProvider` builds jump/dip events via `num_jumps`, `num_dips`, and `event_*` ranges, but Go2 walk keeps both counts at zero, so the sampled path stays flat while the tensors are still populated for codepath compatibility.
+- When `num_jumps` or `num_dips` are non-zero (jump variants), amplitudes follow `jump_amplitude_range = (0.12, 0.18)` and `dip_amplitude_range = (0.05, 0.14)`, centers lie within `[event_u_min, event_u_max] = [0.25, 0.75]`, separation respects `event_min_separation_u = 0.15`, and event lengths are sampled from `event_length_u_range = (0.08, 0.12)`.
 
-- `z(u) = z0 + Σ event(u)`
-- `z0` is sampled once at reset from `path_base_height_range = (0.28, 0.34) m` and held constant for the episode.
-- Each event is a **half-cosine** bump/dip defined by:
-  - signed amplitude (positive = bump, negative = dip)
-  - center `u_center`
-  - length `u_length`
+## 4) Curriculum schedule for command ranges
 
-The default rule provider is `FlatTerrainPathRuleProvider`, which samples events based on:
+Go2 walk ramps up endpoint and control ranges via a two-stage curriculum. Each stage applies after a fixed number of learning iterations and uses `CURRICULUM_NUM_STEPS_PER_ENV = 24`.
 
-- `num_bumps`, `num_dips`
-- amplitude ranges: `bump_amplitude_range`, `dip_amplitude_range`
-- event placement limits: `event_u_min`, `event_u_max`, `event_min_separation_u`
+- Stage 1 (`learning_iteration = 300`): `endpoint_distance_range_m = (0.0, 4.0)`, `endpoint_delta_theta_deg_range = (-90.0, 90.0)`, `control_radius_ratio_range = (0.25, 0.75)`, `control_delta_theta_deg_range = (-90.0, 90.0)`.
+- Stage 2 (`learning_iteration = 600` for endpoint distance, radius, and delta theta): ranges expand to `endpoint_distance_range_m = (0.0, 6.0)`, `endpoint_delta_theta_deg_range = (-180.0, 180.0)`, `control_radius_ratio_range = (0.2, 0.80)`, `control_delta_theta_deg_range = (-180.0, 180.0)`.
 
-The environment variants configure whether bumps are present:
+The play variant enforces either the inherited ranges or the stage-specific ranges determined by `PLAY_CURRICULUM_STAGE` (currently `1`) so you can preview Stage 1 behavior interactively.
 
-- Walk: `num_bumps = 0`, `num_dips = 0`
-- Jump: `num_bumps = 1`, `num_dips = 0`
-
-## 4) Progress and tracking signals
+## 5) Progress and tracking signals
 
 The command term maintains per-env metrics:
 
@@ -103,37 +99,49 @@ The command term maintains per-env metrics:
 Projection uses a 2-stage method:
 
 1. Coarse: choose closest anchor among `projection_anchor_count = 17` uniformly spaced `u`.
-2. Refine: run `projection_newton_iters = 2` Newton steps with stability via `projection_eps`.
+2. Refine: run `projection_newton_iters = 2` Newton steps with stability enforced via `projection_eps = 1e-6`.
 
-`u_proj` is enforced to be **non-decreasing** (`u_proj = max(clamp(u_proj), u_curr)`) so progress does not go backwards.
+`u_proj` is clamped to stay monotonic: `u_proj = max(clamp(u_proj), u_curr)`.
 
-## 5) Terminations
+## 6) Rewards and regularization
 
-Terminations (see `.../path_env_cfg.py`):
+Go2 walk reward weights:
 
-- time out
-- illegal base contact (from contact sensor)
+- `path_progress.weight = 10.0` with `delta_s_scale = 0.02`.
+- `track_path_xy_exp.weight = 0.2`, `std = 0.2`; `track_path_z_exp.weight = 0.2`, `std = 0.05`.
+- `track_ref_vel_xy_exp.weight = 1.0`, `std = sqrt(0.25)`, `ref_step_dt = 0.2`, `ref_dir_steps = 4`.
+- `track_path_heading_tangent_exp.weight = 0.2`, `std = 0.5`.
+- Termination penalty `path_limit_termination.weight = -50.0`.
+- Regularization: `flat_orientation_l2.weight = -2.5`, `lin_vel_z_l2.weight = -1.0`, `ang_vel_xy_l2.weight = -0.10`, `joint_torques_l2.weight = -2e-4`, `joint_acc_l2.weight = -2.5e-7`, `action_rate_l2.weight = -0.02`.
+- Additional penalties: `stand_still_joint_deviation` targets `base_path`, uses spacing ratios 2.0/5.0, and references `SceneEntityCfg("robot")`; `feet_slide.weight = -0.5` monitors foot contact forces; `path_feet_air_time.weight = 0.3` rewards air time with `threshold = 0.5` and `s_min_spacing_ratio = 0.8`.
 
-## 6) Task variants (Gym IDs)
+## 7) Terminations
+
+Go2 walk ends when:
+
+- `base_contact`: any force reading on the `base` link above `threshold = 1.0`.
+- `path_limit`: XY deviation > `0.5 m` or Z deviation > `0.20 m`. The Z limit is looser than the earlier default to accommodate initial height offsets (root height ~0.40 m vs path base 0.28–0.34 m).
+
+## 8) Task variants (Gym IDs)
 
 Registration is in `.../path/config/go2/__init__.py`:
 
 - `Gs2-Path-Walk-Unitree-Go2-v0` (training)
 - `Gs2-Path-Walk-Unitree-Go2-Play-v0`, `...-Debug-v0` (smaller + debug vis)
-- `Gs2-Path-Jump-Unitree-Go2-v0` (single bump profile)
+- `Gs2-Path-Jump-Unitree-Go2-v0` (single jump profile)
 - `Gs2-Path-Jump-Unitree-Go2-Play-v0`, `...-Debug-v0`
 - `Gs2-Path-Flat-Unitree-Go2-v0` and `...-Play-v0` (aliases mapped to the walk config)
 
-## 7) Debug visualization
+## 9) Debug visualization
 
 When `debug_vis=True`, the command term draws:
 
-- full path samples (`debug_path_points`)
-- current future waypoint window (`num_waypoints`)
+- full path samples (`debug_path_points`, 121 for training variants, 201 for the debug config)
+- current future waypoint window (`num_waypoints = 12`)
 
-The default env configs enable this for play/debug variants.
+`UnitreeGo2PathWalkEnvCfg_PLAY`/`..._DEBUG` turn on debug vis, disable policy corruption, and raise `scene.num_envs` (`32` for play, `8` for debug) with `env_spacing = 12.0`. The debug config also increases `debug_path_points` to 201.
 
-## 8) How to run (smoke tests)
+## 10) How to run (smoke tests)
 
 - List envs: `python scripts/list_envs.py`
 - Random actions: `python scripts/random_agent.py --task Gs2-Path-Walk-Unitree-Go2-v0 --num_envs 8`

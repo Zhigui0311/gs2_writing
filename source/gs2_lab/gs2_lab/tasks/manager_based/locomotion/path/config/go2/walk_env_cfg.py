@@ -42,16 +42,6 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         from isaaclab.managers import SceneEntityCfg
 
         self.scene.robot = UNITREE_GO2_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-        # self.scene.robot.init_state.joint_pos = {
-        #     ".*L_hip_joint": 0.1,
-        #     ".*R_hip_joint": -0.1,
-        #     "F[L,R]_thigh_joint": 0.8,
-        #     "R[L,R]_thigh_joint": 1.0,
-        #     "F[L,R]_calf_joint": -1.8,
-        #     "R[L,R]_calf_joint": -1.2,
-        # }
-
-        self.actions.joint_pos.scale = 0.25
         self.episode_length_s = 14.0
 
         #
@@ -75,10 +65,10 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.debug_vis_env_limit = 128
         self.commands.base_path.path_resample_retry_limit = 16
 
-        self.commands.base_path.num_bumps = 0
+        self.commands.base_path.num_jumps = 0
         self.commands.base_path.num_dips = 0
         self.commands.base_path.path_base_height_range = (0.28, 0.34)
-        self.commands.base_path.bump_amplitude_range = (0.20, 0.30)
+        self.commands.base_path.jump_amplitude_range = (0.12, 0.18)
         self.commands.base_path.dip_amplitude_range = (0.05, 0.14)
         self.commands.base_path.event_length_u_range = (0.10, 0.20)
         self.commands.base_path.event_u_min = 0.25
@@ -170,7 +160,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_ref_vel_xy_exp.params["ref_step_dt"] = 0.2
         self.rewards.track_ref_vel_xy_exp.params["ref_dir_steps"] = 4
 
-        self.rewards.track_path_heading_tangent_exp.weight = 0.1
+        self.rewards.track_path_heading_tangent_exp.weight = 0.2
         self.rewards.track_path_heading_tangent_exp.params["std"] = 0.5
         
         self.rewards.path_limit_termination.weight = -50.0
@@ -198,10 +188,11 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.feet_slide.params["asset_cfg"] = SceneEntityCfg("robot", body_names=".*_foot")
 
-        self.rewards.path_feet_air_time.weight = 0.3
+        self.rewards.path_feet_air_time.weight = 0.8
         self.rewards.path_feet_air_time.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.path_feet_air_time.params["threshold"] = 0.5
         self.rewards.path_feet_air_time.params["s_min_spacing_ratio"] = 0.8
+
 
         #
         # Terminations (Go2 walk): explicitly set termination params here.
@@ -217,6 +208,27 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.terminations.path_limit.params["max_z_error"] = 0.20
 
 
+def _apply_walk_play_curriculum_stage(env_cfg: "UnitreeGo2PathWalkEnvCfg") -> None:
+    if PLAY_CURRICULUM_STAGE not in (0, 1, 2):
+        raise ValueError(f"Expected PLAY_CURRICULUM_STAGE in (0, 1, 2), got {PLAY_CURRICULUM_STAGE}.")
+    if PLAY_CURRICULUM_STAGE == 0:
+        return
+
+    stage_suffix = f"stage_{PLAY_CURRICULUM_STAGE}"
+    env_cfg.commands.base_path.endpoint_distance_range_m = getattr(
+        env_cfg.curriculum, f"endpoint_distance_{stage_suffix}"
+    ).params["modify_params"]["value"]
+    env_cfg.commands.base_path.endpoint_delta_theta_deg_range = getattr(
+        env_cfg.curriculum, f"endpoint_delta_theta_{stage_suffix}"
+    ).params["modify_params"]["value"]
+    env_cfg.commands.base_path.control_radius_ratio_range = getattr(
+        env_cfg.curriculum, f"control_radius_ratio_{stage_suffix}"
+    ).params["modify_params"]["value"]
+    env_cfg.commands.base_path.control_delta_theta_deg_range = getattr(
+        env_cfg.curriculum, f"control_delta_theta_{stage_suffix}"
+    ).params["modify_params"]["value"]
+
+
 class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):
     """Smaller play configuration for interactive checks."""
 
@@ -228,27 +240,7 @@ class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):
 
         self.observations.policy.enable_corruption = False
         self.commands.base_path.debug_vis = True
-
-        if PLAY_CURRICULUM_STAGE not in (0, 1, 2):
-            raise ValueError(
-                f"Expected PLAY_CURRICULUM_STAGE in (0, 1, 2), got {PLAY_CURRICULUM_STAGE}."
-            )
-        if PLAY_CURRICULUM_STAGE == 0:
-            return
-
-        stage_suffix = f"stage_{PLAY_CURRICULUM_STAGE}"
-        self.commands.base_path.endpoint_distance_range_m = getattr(
-            self.curriculum, f"endpoint_distance_{stage_suffix}"
-        ).params["modify_params"]["value"]
-        self.commands.base_path.endpoint_delta_theta_deg_range = getattr(
-            self.curriculum, f"endpoint_delta_theta_{stage_suffix}"
-        ).params["modify_params"]["value"]
-        self.commands.base_path.control_radius_ratio_range = getattr(
-            self.curriculum, f"control_radius_ratio_{stage_suffix}"
-        ).params["modify_params"]["value"]
-        self.commands.base_path.control_delta_theta_deg_range = getattr(
-            self.curriculum, f"control_delta_theta_{stage_suffix}"
-        ).params["modify_params"]["value"]
+        _apply_walk_play_curriculum_stage(self)
 
 
 class UnitreeGo2PathWalkEnvCfg_DEBUG(UnitreeGo2PathWalkEnvCfg):
@@ -263,3 +255,4 @@ class UnitreeGo2PathWalkEnvCfg_DEBUG(UnitreeGo2PathWalkEnvCfg):
         self.observations.policy.enable_corruption = False
         self.commands.base_path.debug_vis = True
         self.commands.base_path.debug_path_points = 201
+        _apply_walk_play_curriculum_stage(self)

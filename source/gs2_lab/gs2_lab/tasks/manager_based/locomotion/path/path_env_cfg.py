@@ -25,7 +25,7 @@ from isaaclab.utils.noise import AdditiveUniformNoiseCfg as Unoise
 import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
 
 
-def _set_value_after_learning_iteration(
+def set_value_after_learning_iteration(
     env,
     env_ids,
     data,
@@ -98,10 +98,10 @@ class CommandsCfg:
         debug_path_points=MISSING,
         debug_vis_env_limit=MISSING,
         path_resample_retry_limit=MISSING,
-        num_bumps=MISSING,
+        num_jumps=MISSING,
         num_dips=MISSING,
         path_base_height_range=MISSING,
-        bump_amplitude_range=MISSING,
+        jump_amplitude_range=MISSING,
         dip_amplitude_range=MISSING,
         event_length_u_range=MISSING,
         event_u_min=MISSING,
@@ -114,7 +114,7 @@ class CommandsCfg:
 class ActionsCfg:
     """Action specifications for the MDP."""
 
-    joint_pos = mdp.JointPositionActionCfg(asset_name="robot", joint_names=[".*"], scale=0.5, use_default_offset=True)
+    joint_pos = mdp.JointPositionActionCfg(asset_name="robot", joint_names=[".*"], scale=0.25, use_default_offset=True)
 
 
 @configclass
@@ -271,6 +271,7 @@ class RewardsCfg:
     )
 
 
+
 @configclass
 class TerminationsCfg:
     """Termination terms for the MDP."""
@@ -311,7 +312,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.endpoint_distance_range_m",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -319,7 +320,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.endpoint_distance_range_m",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -327,7 +328,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.endpoint_delta_theta_deg_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -335,7 +336,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.endpoint_delta_theta_deg_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -343,7 +344,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.control_delta_theta_deg_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -351,7 +352,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.control_delta_theta_deg_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -359,7 +360,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.control_radius_ratio_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )
@@ -367,7 +368,7 @@ class CurriculumCfg:
         func=mdp.modify_term_cfg,
         params={
             "address": "commands.base_path.control_radius_ratio_range",
-            "modify_fn": _set_value_after_learning_iteration,
+            "modify_fn": set_value_after_learning_iteration,
             "modify_params": {"value": MISSING, "learning_iteration": MISSING, "num_steps_per_env": MISSING},
         },
     )

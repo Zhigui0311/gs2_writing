@@ -78,7 +78,6 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
   - how to split changes into one or more commits by concern;
   - a commit message for each proposed commit.
 - Show the proposal to the user and wait for explicit confirmation before executing any `git commit`.
-- Commit messages must be in English.
 - PRs should clearly state what changed and why.
 - PRs should list the exact validation commands you ran.
 - PRs should link an issue when one exists.
@@ -93,6 +92,7 @@ This repository is an Isaac Lab extension focused on manager-based locomotion ta
 ## Coding Guidelines
 - If a code design decision is uncertain, ask the user first instead of making the decision unilaterally.
 - Do not add extra compatibility-oriented code unless the user explicitly requests compatibility support.
+- Unless explicitly requested by the user, do not add backward-compatibility code paths or legacy fallbacks.
 - If you are uncertain about an Isaac Lab interface, use the `collaborating-with-gemini-cli` skill to inspect `/home/xiaobaige/isaaclab/v2.3.2/IsaacLab` and gather relevant references.
 - You can also find many implementation examples directly in the Isaac Lab source tree.
 - Never iterate over environments with Python loops (for example, `for env_id in ...`) when computing per-env quantities.

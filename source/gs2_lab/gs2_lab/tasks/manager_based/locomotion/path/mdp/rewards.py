@@ -207,21 +207,135 @@ def path_stand_still_joint_deviation_l1(
     return joint_deviation * stand_gate.to(joint_deviation.dtype)
 
 
-def path_bump_air_time_bonus(
+def path_jump_takeoff_bonus(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    lead_ratio: float = 0.5,
+    window_ratio: float = 0.35,
+    lin_vel_z_scale: float = 0.8,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Reward takeoff timing: upward velocity before jump center."""
+    if lead_ratio < 0.0:
+        raise ValueError(f"Expected lead_ratio >= 0.0, got {lead_ratio}.")
+    if window_ratio < 0.0:
+        raise ValueError(f"Expected window_ratio >= 0.0, got {window_ratio}.")
+    if lin_vel_z_scale <= 0.0:
+        raise ValueError(f"Expected lin_vel_z_scale > 0.0, got {lin_vel_z_scale}.")
+
+    term = _get_path_term(env, command_name)
+    if not hasattr(term, "jump_active"):
+        return torch.zeros(env.num_envs, device=env.device)
+
+    command_u = term.s_curr / torch.clamp(term.path_len, min=1.0e-6)
+    centers = term.z_profile_params[:, 1]
+    lengths = term.z_profile_params[:, 2]
+    amplitudes = term.z_profile_params[:, 0]
+
+    u_center = centers - lead_ratio * lengths
+    in_window = torch.abs(command_u - u_center) <= window_ratio * lengths
+    positive_event = amplitudes > 0.0
+    active_mask = torch.logical_and(term.jump_active, torch.logical_and(in_window, positive_event))
+
+    robot: Articulation = env.scene[asset_cfg.name]
+    lin_vel_z = robot.data.root_lin_vel_w[:, 2]
+    vel_score = torch.clamp(lin_vel_z / lin_vel_z_scale, min=0.0)
+
+    reward = vel_score
+    return reward * active_mask.to(reward.dtype)
+
+
+def path_jump_flight_height(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    std: float,
+    window_ratio: float = 0.5,
+) -> torch.Tensor:
+    """Reward height tracking near the jump center."""
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+    if window_ratio < 0.0:
+        raise ValueError(f"Expected window_ratio >= 0.0, got {window_ratio}.")
+
+    term = _get_path_term(env, command_name)
+    if not hasattr(term, "jump_active"):
+        return torch.zeros(env.num_envs, device=env.device)
+
+    command_u = term.s_curr / torch.clamp(term.path_len, min=1.0e-6)
+    centers = term.z_profile_params[:, 1]
+    lengths = term.z_profile_params[:, 2]
+    amplitudes = term.z_profile_params[:, 0]
+
+    in_window = torch.abs(command_u - centers) <= window_ratio * lengths
+    positive_event = amplitudes > 0.0
+    active_mask = torch.logical_and(term.jump_active, torch.logical_and(in_window, positive_event))
+
+    error = term.height_error.abs()
+    reward = torch.exp(-torch.square(error / std))
+    return reward * active_mask.to(reward.dtype)
+
+
+def path_jump_landing_stability(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    window_ratio: float = 0.5,
+    post_ratio: float = 0.5,
+    lin_vel_z_scale: float = 0.8,
+    roll_pitch_scale: float = 0.6,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize unstable landing after the jump center.
+
+    Returns a positive penalty term (use a negative weight in the config).
+    """
+    if window_ratio < 0.0:
+        raise ValueError(f"Expected window_ratio >= 0.0, got {window_ratio}.")
+    if post_ratio < 0.0:
+        raise ValueError(f"Expected post_ratio >= 0.0, got {post_ratio}.")
+    if lin_vel_z_scale <= 0.0:
+        raise ValueError(f"Expected lin_vel_z_scale > 0.0, got {lin_vel_z_scale}.")
+    if roll_pitch_scale <= 0.0:
+        raise ValueError(f"Expected roll_pitch_scale > 0.0, got {roll_pitch_scale}.")
+
+    term = _get_path_term(env, command_name)
+    if not hasattr(term, "jump_active"):
+        return torch.zeros(env.num_envs, device=env.device)
+
+    command_u = term.s_curr / torch.clamp(term.path_len, min=1.0e-6)
+    centers = term.z_profile_params[:, 1]
+    lengths = term.z_profile_params[:, 2]
+    amplitudes = term.z_profile_params[:, 0]
+
+    u_center = centers + post_ratio * lengths
+    in_window = torch.abs(command_u - u_center) <= window_ratio * lengths
+    positive_event = amplitudes > 0.0
+    active_mask = torch.logical_and(term.jump_active, torch.logical_and(in_window, positive_event))
+
+    robot: Articulation = env.scene[asset_cfg.name]
+    lin_vel_z = robot.data.root_lin_vel_w[:, 2]
+    roll, pitch, _ = euler_xyz_from_quat(robot.data.root_quat_w)
+
+    vel_penalty = torch.square(lin_vel_z / lin_vel_z_scale)
+    tilt_penalty = torch.square(roll / roll_pitch_scale) + torch.square(pitch / roll_pitch_scale)
+    penalty = vel_penalty + tilt_penalty
+    return penalty * active_mask.to(penalty.dtype)
+
+
+def path_jump_air_time_bonus(
     env: ManagerBasedRLEnv,
     command_name: str,
     sensor_cfg: SceneEntityCfg,
-    threshold: float = 0.35,
+    threshold: float = 1.0,
 ) -> torch.Tensor:
-    """Reward air-time only when the command currently traverses a positive bump event.
+    """Reward simultaneous all-feet air-time during a positive jump event.
 
     This term is intended for jump variants. For flat walking it should remain disabled (weight=0).
     """
     term = _get_path_term(env, command_name)
-    if not hasattr(term, "bump_active"):
+    if not hasattr(term, "jump_active"):
         return torch.zeros(env.num_envs, device=env.device)
 
-    # Activate only around the currently commanded bump segment.
+    # Activate only around the currently commanded jump segment.
     command_u = term.s_curr / torch.clamp(term.path_len, min=1.0e-6)
     centers = term.z_profile_params[:, 1]
     lengths = term.z_profile_params[:, 2]
@@ -229,11 +343,14 @@ def path_bump_air_time_bonus(
 
     in_event = torch.abs(command_u - centers) <= 0.5 * lengths
     positive_event = amplitudes > 0.0
-    active_mask = torch.logical_and(term.bump_active, torch.logical_and(in_event, positive_event))
+    active_mask = torch.logical_and(term.jump_active, torch.logical_and(in_event, positive_event))
 
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
-    first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
-    last_air_time = contact_sensor.data.last_air_time[:, sensor_cfg.body_ids]
+    net_contact_forces = contact_sensor.data.net_forces_w_history
+    contact_mag = torch.norm(net_contact_forces[:, :, sensor_cfg.body_ids], dim=-1)
+    max_contact = torch.max(contact_mag, dim=1)[0]
+    is_contact = max_contact > threshold
+    all_in_air = torch.all(~is_contact, dim=1)
 
-    reward = torch.sum(torch.clamp(last_air_time - threshold, min=0.0) * first_contact, dim=1)
+    reward = env.step_dt * all_in_air.to(contact_mag.dtype)
     return reward * active_mask.to(reward.dtype)

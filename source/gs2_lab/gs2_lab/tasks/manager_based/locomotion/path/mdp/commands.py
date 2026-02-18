@@ -46,31 +46,31 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
 
         num_envs = env_ids.numel()
         device = env_ids.device
-        max_events = max(self.cfg.num_bumps + self.cfg.num_dips, 1)
+        max_events = max(self.cfg.num_jumps + self.cfg.num_dips, 1)
 
         signed_amplitudes = torch.zeros(num_envs, max_events, device=device)
         event_centers = torch.zeros(num_envs, max_events, device=device)
         event_lengths = torch.ones(num_envs, max_events, device=device)
         num_events = torch.zeros(num_envs, dtype=torch.long, device=device)
-        num_bumps = torch.zeros(num_envs, dtype=torch.long, device=device)
+        num_jumps = torch.zeros(num_envs, dtype=torch.long, device=device)
         num_dips = torch.zeros(num_envs, dtype=torch.long, device=device)
         shape_mode = torch.zeros(num_envs, dtype=torch.long, device=device)
 
-        req_bumps = int(self.cfg.num_bumps)
+        req_jumps = int(self.cfg.num_jumps)
         req_dips = int(self.cfg.num_dips)
-        if req_bumps < 0 or req_dips < 0:
-            raise ValueError(f"num_bumps/num_dips must be non-negative, got ({req_bumps}, {req_dips}).")
+        if req_jumps < 0 or req_dips < 0:
+            raise ValueError(f"num_jumps/num_dips must be non-negative, got ({req_jumps}, {req_dips}).")
 
-        if req_bumps > 0 and req_dips > 0:
+        if req_jumps > 0 and req_dips > 0:
             shape_mode_value = 3
-        elif req_bumps > 0:
+        elif req_jumps > 0:
             shape_mode_value = 1
         elif req_dips > 0:
             shape_mode_value = 2
         else:
             shape_mode_value = 0
 
-        req_events = req_bumps + req_dips
+        req_events = req_jumps + req_dips
         if req_events > 0:
             if req_events > max_events:
                 raise ValueError(
@@ -80,11 +80,11 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
             centers = self._sample_event_centers(num_envs, req_events, device)
             lengths = torch.empty(num_envs, req_events, device=device).uniform_(*self.cfg.event_length_u_range)
 
-            bump_amps = torch.empty(num_envs, req_bumps, device=device).uniform_(*self.cfg.bump_amplitude_range)
+            jump_amps = torch.empty(num_envs, req_jumps, device=device).uniform_(*self.cfg.jump_amplitude_range)
             dip_amps = -torch.empty(num_envs, req_dips, device=device).uniform_(*self.cfg.dip_amplitude_range)
-            amps = torch.cat([bump_amps, dip_amps], dim=1)
+            amps = torch.cat([jump_amps, dip_amps], dim=1)
 
-            if req_bumps > 0 and req_dips > 0:
+            if req_jumps > 0 and req_dips > 0:
                 perms = torch.argsort(torch.rand(num_envs, req_events, device=device), dim=1)
                 amps = torch.gather(amps, dim=1, index=perms)
 
@@ -92,7 +92,7 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
             event_centers[:, :req_events] = centers
             event_lengths[:, :req_events] = lengths
             num_events.fill_(req_events)
-            num_bumps.fill_(req_bumps)
+            num_jumps.fill_(req_jumps)
             num_dips.fill_(req_dips)
 
         shape_mode.fill_(shape_mode_value)
@@ -101,7 +101,7 @@ class FlatTerrainPathRuleProvider(TerrainPathRuleProvider):
             "event_centers": event_centers,
             "event_lengths": event_lengths,
             "num_events": num_events,
-            "num_bumps": num_bumps,
+            "num_jumps": num_jumps,
             "num_dips": num_dips,
             "shape_mode": shape_mode,
         }
@@ -189,8 +189,8 @@ class WindowedPathCommand(CommandTerm):
             raise ValueError(
                 f"Expected event_u_min < event_u_max in [0, 1], got ({self.cfg.event_u_min}, {self.cfg.event_u_max})."
             )
-        if self.cfg.num_bumps < 0 or self.cfg.num_dips < 0:
-            raise ValueError("Expected num_bumps and num_dips to be non-negative.")
+        if self.cfg.num_jumps < 0 or self.cfg.num_dips < 0:
+            raise ValueError("Expected num_jumps and num_dips to be non-negative.")
         height_min, height_max = self.cfg.path_base_height_range
         if not (math.isfinite(height_min) and math.isfinite(height_max)):
             raise ValueError(
@@ -245,7 +245,7 @@ class WindowedPathCommand(CommandTerm):
 
         self._path_z0 = torch.zeros(self.num_envs, device=self.device)
 
-        max_events = max(self.cfg.num_bumps + self.cfg.num_dips, 1)
+        max_events = max(self.cfg.num_jumps + self.cfg.num_dips, 1)
         self._z_signed_amplitudes = torch.zeros(self.num_envs, max_events, device=self.device)
         self._z_event_centers = torch.zeros(self.num_envs, max_events, device=self.device)
         self._z_event_lengths = torch.ones(self.num_envs, max_events, device=self.device)
@@ -255,7 +255,7 @@ class WindowedPathCommand(CommandTerm):
         self.end_pose_w = torch.zeros(self.num_envs, 3, device=self.device)
         self.z_profile_params = torch.zeros(self.num_envs, 3, device=self.device)
         self.shape_mode = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
-        self.bump_active = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.jump_active = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
 
         self.metrics["cross_track_error_xy"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["height_error"] = torch.zeros(self.num_envs, device=self.device)
@@ -380,7 +380,7 @@ class WindowedPathCommand(CommandTerm):
             self.z_profile_params[target_env_ids, 2] = lengths[local_idx, 0]
 
         self.shape_mode[env_ids_tensor] = rules["shape_mode"]
-        self.bump_active[env_ids_tensor] = rules["num_bumps"] > 0
+        self.jump_active[env_ids_tensor] = rules["num_jumps"] > 0
 
         self.metrics["resample_retries"][env_ids_tensor] += local_retries
 
@@ -880,12 +880,12 @@ class WindowedPathCommand(CommandTerm):
         """Computes the relative Z-height profile for a batch of paths.
 
         This function calculates the combined Z-height deviation from a flat plane
-        for given parametric 'u' values, based on a set of defined events (bumps/dips).
+        for given parametric 'u' values, based on a set of defined events (jumps/dips).
         Each event contributes a half-cosine shaped profile.
 
         Args:
             signed_amplitudes: Tensor of shape (num_envs, max_events) containing the
-                               amplitude of each event (positive for bump, negative for dip).
+                               amplitude of each event (positive for jump, negative for dip).
             event_centers: Tensor of shape (num_envs, max_events) containing the
                            parametric 'u' center of each event.
             event_lengths: Tensor of shape (num_envs, max_events) containing the
@@ -934,10 +934,10 @@ class WindowedPathCommand(CommandTerm):
         # Shape: (num_envs, max_events, num_u_points)
         inside = (t.abs() <= 1.0).to(u_eval.dtype)
 
-        # Compute the half-cosine shape for the bump/dip.
+        # Compute the half-cosine shape for the jump/dip.
         # This yields 1.0 at event center (t=0) and 0.0 at event boundaries (t=-1 or t=1).
         # Shape: (num_envs, max_events, num_u_points)
-        cosine_bump = 0.5 * (1.0 + torch.cos(math.pi * torch.clamp(t, -1.0, 1.0)))
+        cosine_jump = 0.5 * (1.0 + torch.cos(math.pi * torch.clamp(t, -1.0, 1.0)))
 
         # Create a mask to consider only active events for each environment.
         # If num_events[env_idx] is 3, then event_mask[env_idx, 0:3] will be 1, rest 0.
@@ -950,7 +950,7 @@ class WindowedPathCommand(CommandTerm):
         # Combine all factors: amplitude, inside-event mask, cosine shape, and active event mask.
         # Sums contributions from all active events for each (env, u_point) pair.
         # Shape: (num_envs, max_events, num_u_points) -> (num_envs, num_u_points) after sum
-        weighted = signed_amp * inside * cosine_bump * event_mask.unsqueeze(-1)
+        weighted = signed_amp * inside * cosine_jump * event_mask.unsqueeze(-1)
         return torch.sum(weighted, dim=1)
 
     def _update_path_debug_points(self, env_ids: torch.Tensor, env_origins: torch.Tensor):
@@ -981,7 +981,7 @@ class WindowedPathCommandCfg(CommandTermCfg):
 
     This command generates a single Bezier path at reset and exposes a window of
     future waypoints to the agent. It also supports adding vertical terrain
-    features (bumps and dips) along the path.
+    features (jumps and dips) along the path.
     """
 
     class_type: type = WindowedPathCommand
@@ -1019,16 +1019,16 @@ class WindowedPathCommandCfg(CommandTermCfg):
     path_resample_retry_limit: int = 16
     """Maximum number of attempts to re-sample a valid path if initial sampling fails."""
 
-    num_bumps: int = 0
-    """Number of positive bump events to add along the path. Set to 0 for no bumps."""
+    num_jumps: int = 0
+    """Number of positive jump events to add along the path. Set to 0 for no jumps."""
     num_dips: int = 0
     """Number of negative dip events to add along the path. Set to 0 for no dips."""
     path_base_height_range: tuple[float, float] = (0.28, 0.34)
     """Range [min, max] in meters for path base height in env-frame absolute Z.
     Sampled independently per environment on each command resample."""
 
-    bump_amplitude_range: tuple[float, float] = (0.20, 0.30)
-    """Range [min, max] for the amplitude of bump events in meters."""
+    jump_amplitude_range: tuple[float, float] = (0.20, 0.30)
+    """Range [min, max] for the amplitude of jump events in meters."""
     dip_amplitude_range: tuple[float, float] = (0.05, 0.14)
     """Range [min, max] for the amplitude of dip events in meters."""
     event_length_u_range: tuple[float, float] = (0.10, 0.20)

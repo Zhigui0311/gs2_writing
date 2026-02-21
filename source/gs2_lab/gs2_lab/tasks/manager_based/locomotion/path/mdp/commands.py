@@ -187,7 +187,7 @@ class WindowedPathCommand(CommandTerm):
                 "Expected control_radius_ratio_range to satisfy 0 < min <= max, got "
                 f"{self.cfg.control_radius_ratio_range}."
             )
-        if not (0.0 <= self.cfg.event_u_min < self.cfg.event_u_max <= 1.0):
+        if not (0.0 <= self.cfg.event_u_min <= self.cfg.event_u_max <= 1.0):
             raise ValueError(
                 f"Expected event_u_min < event_u_max in [0, 1], got ({self.cfg.event_u_min}, {self.cfg.event_u_max})."
             )

@@ -381,8 +381,10 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         # Terminations (Go2 walk): explicitly set termination params here.
         #
 
-        self.terminations.base_contact.params["sensor_cfg"].body_names = "base"
-        self.terminations.base_contact.params["threshold"] = 1.0
+        self.terminations.illegal_contact.params["sensor_cfg"].body_names = (
+            "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
+        )
+        self.terminations.illegal_contact.params["threshold"] = 1.0
 
         self.terminations.path_limit.params["max_xy_error"] = 0.5
         # Increased z_error threshold to 0.20m to avoid false positives at reset.

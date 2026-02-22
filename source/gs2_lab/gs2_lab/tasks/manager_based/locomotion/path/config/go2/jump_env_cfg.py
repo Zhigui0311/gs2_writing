@@ -180,6 +180,16 @@ class UnitreeGo2PathJumpRewardsCfg(RewardsCfg):
             "asset_cfg": SceneEntityCfg("robot", body_names=MISSING),
         },
     )
+    stand_still_joint_deviation = RewTerm(
+        func=mdp.path_stand_still_joint_deviation_l1,
+        weight=MISSING,
+        params={
+            "command_name": "base_path",
+            "s_threshold_spacing_ratio": MISSING,
+            "s_softness_spacing_ratio": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
 
 
 @configclass
@@ -222,7 +232,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.debug_vis = False
         self.commands.base_path.num_waypoints = 12
         self.commands.base_path.waypoint_spacing_range_m = (0.05, 0.05)
-        self.commands.base_path.endpoint_distance_range_m = (0.0, 0.0)
+        self.commands.base_path.endpoint_distance_range_m = (0.5, 0.6)
         self.commands.base_path.endpoint_delta_theta_deg_range = (0.0, 0.0)
         self.commands.base_path.control_radius_ratio_range = (0.5, 0.5)
         self.commands.base_path.control_delta_theta_deg_range = (0.0, 0.0)
@@ -237,7 +247,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.num_jumps = 1
         self.commands.base_path.num_dips = 0
         self.commands.base_path.path_base_height_range = (0.28, 0.34)
-        self.commands.base_path.jump_amplitude_range = (0.25, 0.35)
+        self.commands.base_path.jump_amplitude_range = (0.18, 0.28)
         self.commands.base_path.dip_amplitude_range = (0.05, 0.14)
         self.commands.base_path.event_length_u_range = (0.25, 0.35)
         self.commands.base_path.event_u_min = 0.5
@@ -256,14 +266,16 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.events.reset_base.params["velocity_range"]["yaw"] = (0.0, 0.0)
 
         # Terminations.
-        self.terminations.base_contact.params["sensor_cfg"].body_names = "base"
-        self.terminations.base_contact.params["threshold"] = 1.0
+        self.terminations.illegal_contact.params["sensor_cfg"].body_names = (
+            "base|.*_hip|.*_thigh|.*_calf"
+        )
+        self.terminations.illegal_contact.params["threshold"] = 5.0
         self.terminations.path_limit.params["max_xy_error"] = 0.6
         self.terminations.path_limit.params["max_z_error"] = 0.35
 
         # Curriculum (Go2 jump): explicitly set curriculum params here.
-        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.0, 0.0)
-        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (0.0, 0.0)
+        self.curriculum.endpoint_distance_stage_1.params["modify_params"]["value"] = (0.5, 0.8)
+        self.curriculum.endpoint_distance_stage_2.params["modify_params"]["value"] = (0.8, 1.2)
 
         for term_name in ("endpoint_distance_stage_1", "endpoint_distance_stage_2"):
             term = getattr(self.curriculum, term_name)
@@ -277,14 +289,14 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         ] = JUMP_CURRICULUM_STAGE_2_LEARNING_ITERATION
 
         # Rewards (Go2 jump): explicit weights/params.
-        self.rewards.path_progress.weight = 0.5
+        self.rewards.path_progress.weight = 1.8
         self.rewards.path_progress.params["delta_s_scale"] = 0.02
 
-        self.rewards.track_path_xy_exp.weight = 0.0
+        self.rewards.track_path_xy_exp.weight = 0.1
         self.rewards.track_path_xy_exp.params["std"] = 0.2
 
-        self.rewards.track_path_z_exp.weight = 0.05
-        self.rewards.track_path_z_exp.params["std"] = 0.05
+        self.rewards.track_path_z_exp.weight = 0.4
+        self.rewards.track_path_z_exp.params["std"] = 0.10
 
         self.rewards.track_path_heading_tangent_exp.weight = 0.0
         self.rewards.track_path_heading_tangent_exp.params["std"] = 0.5
@@ -303,43 +315,49 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
                 "contact_forces", body_names=".*_foot"
             )
 
-        self.rewards.jump_takeoff_vz_exp.params["v_z_target"] = 1.3
-        self.rewards.jump_takeoff_vz_exp.params["sigma_vz"] = 0.45
+        self.rewards.jump_takeoff_vz_exp.params["v_z_target"] = 1.0
+        self.rewards.jump_takeoff_vz_exp.params["sigma_vz"] = 0.8
 
-        self.rewards.jump_takeoff_vtangent_exp.params["sigma_vf"] = 0.5
+        self.rewards.jump_takeoff_vtangent_exp.params["sigma_vf"] = 0.4
         self.rewards.jump_takeoff_vtangent_exp.params["v_tangent_ref_dt"] = 0.2
 
         self.rewards.jump_flight_height_exp.params["h_margin"] = 0.03
         self.rewards.jump_flight_height_exp.params["sigma_h"] = 0.12
 
         # Atomic jump term weights.
-        self.rewards.jump_takeoff_lo_bonus.weight = 1.2
-        self.rewards.jump_takeoff_vz_exp.weight = 1.5
-        self.rewards.jump_takeoff_vtangent_exp.weight = 0.0
+        self.rewards.jump_takeoff_lo_bonus.weight = 2.0
+        self.rewards.jump_takeoff_vz_exp.weight = 0.5
+        self.rewards.jump_takeoff_vtangent_exp.weight = 0.6
 
-        self.rewards.jump_flight_air_bonus.weight = 2.0
+        self.rewards.jump_flight_air_bonus.weight = 3.0
         self.rewards.jump_flight_height_exp.weight = 0.8
-        self.rewards.jump_flight_attitude_l2.weight = -0.15
-        self.rewards.jump_flight_ang_vel_l2.weight = -0.08
+        self.rewards.jump_flight_attitude_l2.weight = -0.1
+        self.rewards.jump_flight_ang_vel_l2.weight = -0.1
 
-        self.rewards.jump_landing_td_bonus.weight = 0.8
-        self.rewards.jump_landing_impact_l1.weight = -0.3
+        self.rewards.jump_landing_td_bonus.weight = 0.05
+        self.rewards.jump_landing_impact_l1.weight = -1.0
         self.rewards.jump_landing_attitude_l2.weight = -0.2
 
         self.rewards.jump_early_flight_penalty.weight = -1.2
         self.rewards.jump_noair_penalty.weight = -3.0
 
         # Common regularization.
-        self.rewards.flat_orientation_l2.weight = -1.5
-        self.rewards.lin_vel_z_l2.weight = -0.08
+        self.rewards.flat_orientation_l2.weight = -0.8
+        self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
         self.rewards.joint_torques_l2.weight = -1.0e-4
         self.rewards.joint_acc_l2.weight = -1.0e-7
-        self.rewards.action_rate_l2.weight = -0.003
+        self.rewards.action_rate_l2.weight = -0.0015
 
         self.rewards.feet_slide.weight = -0.3
         self.rewards.feet_slide.params["sensor_cfg"] = SceneEntityCfg("contact_forces", body_names=".*_foot")
         self.rewards.feet_slide.params["asset_cfg"] = SceneEntityCfg("robot", body_names=".*_foot")
+
+        self.rewards.stand_still_joint_deviation.weight = -0.5
+        self.rewards.stand_still_joint_deviation.params["command_name"] = "base_path"
+        self.rewards.stand_still_joint_deviation.params["s_threshold_spacing_ratio"] = 2.0
+        self.rewards.stand_still_joint_deviation.params["s_softness_spacing_ratio"] = 5.0
+        self.rewards.stand_still_joint_deviation.params["asset_cfg"] = SceneEntityCfg("robot")
 
 
 class UnitreeGo2PathJumpEnvCfg_PLAY(UnitreeGo2PathJumpEnvCfg):
@@ -351,7 +369,7 @@ class UnitreeGo2PathJumpEnvCfg_PLAY(UnitreeGo2PathJumpEnvCfg):
         self.scene.num_envs = 50
         self.scene.env_spacing = 12.0
         self.commands.base_path.debug_vis = True
-        self.commands.base_path.debug_vis_env_limit = 16
+        self.commands.base_path.debug_vis_env_limit = -1
 
 
 class UnitreeGo2PathJumpEnvCfg_DEBUG(UnitreeGo2PathJumpEnvCfg):
@@ -365,3 +383,8 @@ class UnitreeGo2PathJumpEnvCfg_DEBUG(UnitreeGo2PathJumpEnvCfg):
         self.commands.base_path.debug_vis = True
         self.commands.base_path.debug_path_points = 201
         self.commands.base_path.debug_vis_env_limit = -1
+
+        self.commands.base_path.endpoint_distance_range_m = (0.5, 0.5)
+        self.commands.base_path.event_length_u_range = (0.25, 0.35)
+        self.commands.base_path.event_u_min = 0.5
+        self.commands.base_path.event_u_max = 0.5

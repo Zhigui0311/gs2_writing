@@ -315,3 +315,86 @@ Anti-cheat:
 - LO/TD/F 事件提取工具
 - jump 专用奖励配置（当前为空）
 - jump 事件采样范围（提升 phase 可分性）
+
+---
+
+## 7. Implementation Update (2026-02-22)
+
+This section documents the concrete implementation aligned with the latest plan.
+
+### 7.1 Decision Record
+
+- Keep `g_pre` unchanged for anti-cheat (`jump_early_flight_penalty`).
+- Add a new pre-takeoff finite-window gate `g_crouch` only for crouch shaping.
+- Use base vertical drop relative to local reference as crouch metric:
+  - `dz = max(z_ref - z, 0)`.
+- Do not add dynamic gating to `track_path_z_exp` in code; resolve conflict by weight tuning.
+
+### 7.2 New Crouch Window Gate
+
+Given jump center and length:
+
+\[
+u_{\text{left}} = u_c - \frac{L_u}{2}, \quad
+u_{\text{start}} = u_{\text{left}} - \rho L_u
+\]
+
+\[
+g_{\text{crouch}}(u_t) =
+S(u_t - u_{\text{start}}; \epsilon)
+\cdot
+\left(1 - S(u_t - u_{\text{left}}; \epsilon)\right),
+\quad
+S(x;\epsilon)=\frac{1}{2}\left(1+\tanh\left(\frac{x}{\epsilon}\right)\right)
+\]
+
+where `rho = crouch_window_ratio`.
+
+### 7.3 New Reward Term
+
+Added reward term: `jump_crouch_prep_exp`.
+
+\[
+r_{\text{crouch}} =
+g_{\text{crouch}}
+\cdot
+\exp\!\left(
+-\left(\frac{dz-dz^*}{\sigma_{dz}}\right)^2
+\right)
+\cdot
+\mathbb{I}[\text{jump\_active}]
+\]
+
+- `z_ref = term.window_points_w[:, 0, 2]`
+- `z = robot.data.root_pos_w[:, 2]`
+- `dz = max(z_ref - z, 0)`
+
+Input validation:
+- `sigma_dz > 0`
+- `crouch_window_ratio > 0`
+- `gate_eps_u > 0`
+- `dz_target >= 0`
+
+### 7.4 Initial Hyper-parameters
+
+In `UnitreeGo2PathJumpEnvCfg`:
+
+- `jump_crouch_prep_exp.params["dz_target"] = 0.15`
+- `jump_crouch_prep_exp.params["sigma_dz"] = 0.15`
+- `jump_crouch_prep_exp.params["crouch_window_ratio"] = 0.30`
+- `jump_crouch_prep_exp.params["gate_eps_u"] = 0.03`
+- `jump_crouch_prep_exp.weight = 0.20`
+- `track_path_z_exp.weight: 0.40 -> 0.25`
+
+### 7.5 Why Keep `g_pre` Unchanged
+
+`jump_early_flight_penalty` uses `g_pre` to cover the entire pre-jump phase. Replacing `g_pre` with a narrower window would reduce anti-cheat coverage and may re-open early-takeoff loopholes. Using a separate `g_crouch` preserves both behavior constraints and shaping flexibility.
+
+### 7.6 Tuning Guide
+
+| Symptom | Likely Cause | Adjustment |
+|---|---|---|
+| Almost no crouch before takeoff | Crouch reward too weak | Increase `jump_crouch_prep_exp.weight` by `+0.05 ~ +0.10` |
+| Crouch is too deep / takeoff delayed | Target drop too aggressive or tolerance too loose | Reduce `dz_target` to `0.03`, or reduce `sigma_dz` to `0.02` |
+| More early takeoff appears | Anti-cheat not strong enough after re-balance | Increase `|jump_early_flight_penalty.weight|` (e.g. `-1.2 -> -1.5`) |
+| Agent over-focuses on crouch and hurts flight | Crouch reward dominates | Lower `jump_crouch_prep_exp.weight` or slightly raise takeoff/flight term weights |

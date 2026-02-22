@@ -95,6 +95,30 @@ def _compute_jump_phase_gates(
     return g_pre, g_to, g_fl, g_post
 
 
+def _compute_crouch_window_gate(
+    u_t: torch.Tensor, u_c: torch.Tensor, l_u: torch.Tensor, crouch_window_ratio: float, gate_eps_u: float
+) -> torch.Tensor:
+    """Compute a pre-takeoff crouch gate over a finite window in u-space.
+
+    The crouch window ends at the jump left boundary and extends backward by
+    ``crouch_window_ratio * l_u``:
+        u_left = u_c - 0.5 * l_u
+        u_start = u_left - crouch_window_ratio * l_u
+
+    Gate:
+        g_crouch = S(u_t - u_start) * (1 - S(u_t - u_left))
+    """
+    if crouch_window_ratio <= 0.0:
+        raise ValueError(f"Expected crouch_window_ratio > 0.0, got {crouch_window_ratio}.")
+
+    l_u = torch.clamp_min(l_u, 1.0e-6)
+    u_left = u_c - 0.5 * l_u
+    u_start = u_left - crouch_window_ratio * l_u
+    s_start = _smooth_step(u_t - u_start, gate_eps_u)
+    s_left = _smooth_step(u_t - u_left, gate_eps_u)
+    return s_start * (1.0 - s_left)
+
+
 def _compute_contact_events(
     env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -316,6 +340,46 @@ def jump_takeoff_lo_bonus(
     _, g_to, _, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
     _, lo, _ = _compute_contact_events(env, sensor_cfg)
     reward = g_to * lo.to(g_to.dtype)
+    return reward * jump_active.to(reward.dtype)
+
+
+def jump_crouch_prep_exp(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    dz_target: float,
+    sigma_dz: float,
+    crouch_window_ratio: float = 0.30,
+    gate_eps_u: float = 0.03,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Pre-takeoff crouch shaping reward.
+
+    This reward encourages a moderate downward preload before takeoff by matching
+    the base downward offset against a target inside a finite pre-takeoff window:
+
+        dz = max(z_ref - z, 0)
+        r = g_crouch * exp(-((dz - dz_target) / sigma_dz)^2) * I[jump_active]
+    """
+    if dz_target < 0.0:
+        raise ValueError(f"Expected dz_target >= 0.0, got {dz_target}.")
+    if sigma_dz <= 0.0:
+        raise ValueError(f"Expected sigma_dz > 0.0, got {sigma_dz}.")
+
+    term, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
+    g_crouch = _compute_crouch_window_gate(
+        u_t=u_t,
+        u_c=u_c,
+        l_u=l_u,
+        crouch_window_ratio=crouch_window_ratio,
+        gate_eps_u=gate_eps_u,
+    )
+
+    robot: Articulation = env.scene[asset_cfg.name]
+    z = robot.data.root_pos_w[:, 2]
+    z_ref = term.window_points_w[:, 0, 2]
+    dz = torch.clamp(z_ref - z, min=0.0)
+
+    reward = g_crouch * torch.exp(-torch.square((dz - dz_target) / sigma_dz))
     return reward * jump_active.to(reward.dtype)
 
 

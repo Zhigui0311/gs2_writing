@@ -70,6 +70,18 @@ class UnitreeGo2PathJumpRewardsCfg(RewardsCfg):
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=MISSING),
         },
     )
+    jump_crouch_prep_exp = RewTerm(
+        func=mdp.jump_crouch_prep_exp,
+        weight=MISSING,
+        params={
+            "command_name": "base_path",
+            "dz_target": MISSING,
+            "sigma_dz": MISSING,
+            "crouch_window_ratio": MISSING,
+            "gate_eps_u": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
     jump_takeoff_vz_exp = RewTerm(
         func=mdp.jump_takeoff_vz_exp,
         weight=MISSING,
@@ -249,7 +261,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.commands.base_path.path_base_height_range = (0.28, 0.34)
         self.commands.base_path.jump_amplitude_range = (0.18, 0.28)
         self.commands.base_path.dip_amplitude_range = (0.05, 0.14)
-        self.commands.base_path.event_length_u_range = (0.25, 0.35)
+        self.commands.base_path.event_length_u_range = (0.8, 0.8)
         self.commands.base_path.event_u_min = 0.5
         self.commands.base_path.event_u_max = 0.5
         self.commands.base_path.event_min_separation_u = 0.15
@@ -295,10 +307,10 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_xy_exp.weight = 0.1
         self.rewards.track_path_xy_exp.params["std"] = 0.2
 
-        self.rewards.track_path_z_exp.weight = 0.4
+        self.rewards.track_path_z_exp.weight = 0.25
         self.rewards.track_path_z_exp.params["std"] = 0.10
 
-        self.rewards.track_path_heading_tangent_exp.weight = 0.0
+        self.rewards.track_path_heading_tangent_exp.weight = 0.1
         self.rewards.track_path_heading_tangent_exp.params["std"] = 0.5
 
         self.rewards.path_limit_termination.weight = -50.0
@@ -315,6 +327,11 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
                 "contact_forces", body_names=".*_foot"
             )
 
+        self.rewards.jump_crouch_prep_exp.params["dz_target"] = 0.15
+        self.rewards.jump_crouch_prep_exp.params["sigma_dz"] = 0.15
+        self.rewards.jump_crouch_prep_exp.params["crouch_window_ratio"] = 0.30
+        self.rewards.jump_crouch_prep_exp.params["gate_eps_u"] = 0.03
+
         self.rewards.jump_takeoff_vz_exp.params["v_z_target"] = 1.0
         self.rewards.jump_takeoff_vz_exp.params["sigma_vz"] = 0.8
 
@@ -326,10 +343,11 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
 
         # Atomic jump term weights.
         self.rewards.jump_takeoff_lo_bonus.weight = 2.0
+        self.rewards.jump_crouch_prep_exp.weight = 0.20
         self.rewards.jump_takeoff_vz_exp.weight = 0.5
         self.rewards.jump_takeoff_vtangent_exp.weight = 0.6
 
-        self.rewards.jump_flight_air_bonus.weight = 3.0
+        self.rewards.jump_flight_air_bonus.weight = 1.2
         self.rewards.jump_flight_height_exp.weight = 0.8
         self.rewards.jump_flight_attitude_l2.weight = -0.1
         self.rewards.jump_flight_ang_vel_l2.weight = -0.1
@@ -339,7 +357,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.jump_landing_attitude_l2.weight = -0.2
 
         self.rewards.jump_early_flight_penalty.weight = -1.2
-        self.rewards.jump_noair_penalty.weight = -3.0
+        self.rewards.jump_noair_penalty.weight = -1.5
 
         # Common regularization.
         self.rewards.flat_orientation_l2.weight = -0.8
@@ -385,6 +403,6 @@ class UnitreeGo2PathJumpEnvCfg_DEBUG(UnitreeGo2PathJumpEnvCfg):
         self.commands.base_path.debug_vis_env_limit = -1
 
         self.commands.base_path.endpoint_distance_range_m = (0.5, 0.5)
-        self.commands.base_path.event_length_u_range = (0.25, 0.35)
+        self.commands.base_path.event_length_u_range = (0.8, 0.8)
         self.commands.base_path.event_u_min = 0.5
         self.commands.base_path.event_u_max = 0.5

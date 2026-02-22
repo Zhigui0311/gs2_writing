@@ -205,9 +205,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     runner.add_git_repo_to_log(__file__)
     # load the checkpoint
     if agent_cfg.resume or agent_cfg.algorithm.class_name == "Distillation":
-        print(f"[INFO]: Loading model checkpoint from: {resume_path}")
+        load_optimizer = not args_cli.no_load_optimizer
+        print(f"[INFO]: Loading model checkpoint from: {resume_path} (load_optimizer={load_optimizer})")
         # load previously trained model
-        runner.load(resume_path)
+        runner.load(resume_path, load_optimizer=load_optimizer)
 
     # dump the configuration into log-directory
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)

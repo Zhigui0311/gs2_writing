@@ -20,17 +20,17 @@ from isaaclab.assets import Articulation
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from .commands import WindowedPathCommand
+    from .commands import WaypointWindowCommand
 
 
-def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WindowedPathCommand:
+def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WaypointWindowCommand:
     """Get the path command term from the command manager."""
     return env.command_manager.get_term(command_name)
 
 
 def _get_jump_phase_params(
     env: ManagerBasedRLEnv, command_name: str
-) -> tuple[WindowedPathCommand, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[WaypointWindowCommand, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Get common jump-phase parameters from the path command term.
 
     Returns:
@@ -400,7 +400,7 @@ def jump_takeoff_vz_exp(
 
     where:
     - ``g_to(u_t)`` is a smooth gate that activates only in the *takeoff* phase of the jump
-      (derived from ``WindowedPathCommand.z_profile_params = [A, u_c, L_u]``).
+      (derived from ``WaypointWindowCommand.z_profile_params = [A, u_c, L_u]``).
     - ``I[jump_active]`` ensures this term is zero for paths without a jump event.
     - ``v_z`` is the base linear velocity in world frame (m/s), i.e. ``root_lin_vel_w[:, 2]``.
 
@@ -419,7 +419,7 @@ def jump_takeoff_vz_exp(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g. ``"base_path"``).
+        command_name: Name of the command term (e.g. ``"waypoint_window"``).
         v_z_target: Desired vertical takeoff speed in world frame (m/s).
         sigma_vz: Standard deviation of the exponential kernel (m/s). Smaller values enforce
             tighter tracking around ``v_z_target``.
@@ -525,7 +525,7 @@ def jump_flight_height_exp(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         h_margin: Target height margin above reference path height (m).
         sigma_h: Standard deviation of exponential kernel (m).
         gate_eps_u: Smoothness parameter for flight phase gate.
@@ -567,7 +567,7 @@ def jump_flight_attitude_l2(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         gate_eps_u: Smoothness parameter for flight phase gate.
         asset_cfg: Robot articulation configuration.
 
@@ -604,7 +604,7 @@ def jump_flight_ang_vel_l2(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         gate_eps_u: Smoothness parameter for flight phase gate.
         asset_cfg: Robot articulation configuration.
 
@@ -640,7 +640,7 @@ def jump_landing_td_bonus(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
         gate_eps_u: Smoothness parameter for landing phase gate.
 
@@ -672,7 +672,7 @@ def jump_landing_impact_l1(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
         gate_eps_u: Smoothness parameter for landing phase gate.
         asset_cfg: Robot articulation configuration.
@@ -708,7 +708,7 @@ def jump_landing_attitude_l2(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         gate_eps_u: Smoothness parameter for landing phase gate.
         asset_cfg: Robot articulation configuration.
 
@@ -745,7 +745,7 @@ def jump_early_flight_penalty(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
         gate_eps_u: Smoothness parameter for pre-jump phase gate.
 
@@ -776,7 +776,7 @@ def jump_noair_penalty(
 
     Args:
         env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
+        command_name: Name of the command term (e.g., "waypoint_window").
         sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
         gate_eps_u: Smoothness parameter for flight phase gate.
 

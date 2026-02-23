@@ -12,7 +12,6 @@ from collections.abc import Sequence
 from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
-import isaacsim.util.debug_draw._debug_draw as omni_debug_draw
 import torch
 
 import isaaclab.sim as sim_utils
@@ -33,6 +32,11 @@ class WaypointWindowCommand(CommandTerm):
     cfg: WaypointWindowCommandCfg
 
     def __init__(self, cfg: WaypointWindowCommandCfg, env: ManagerBasedRLEnv):
+        self._line_draw = None
+        if cfg.debug_vis:
+            import isaacsim.util.debug_draw._debug_draw as omni_debug_draw
+
+            self._line_draw = omni_debug_draw.acquire_debug_draw_interface()
         super().__init__(cfg, env)
 
         self.robot: Articulation = env.scene[cfg.asset_name]
@@ -49,7 +53,6 @@ class WaypointWindowCommand(CommandTerm):
         self._waypoint_offsets = self._waypoint_indices * self.cfg.waypoint_dt
 
         self._debug_alpha = torch.linspace(0.0, 1.0, self.cfg.debug_path_points, device=self.device)
-        self._line_draw = omni_debug_draw.acquire_debug_draw_interface()
         self._num_debug_path_segments = self.cfg.debug_path_points - 1
         self._path_line_colors_single_env = self._build_debug_line_colors(
             self.cfg.debug_path_line_color_start, self.cfg.debug_path_line_color_end, self._num_debug_path_segments
@@ -113,7 +116,6 @@ class WaypointWindowCommand(CommandTerm):
     def _update_metrics(self):
         self.metrics["e_xy"] += self.e_xy
         self.metrics["e_z"] += self.e_z.abs()
-        self.metrics["path_time_ref"] += self.path_time_ref
         self.metrics["progress_delta"] += self.progress_delta
 
     def _resample_command(self, env_ids: Sequence[int]):
@@ -322,13 +324,19 @@ class WaypointWindowCommand(CommandTerm):
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:
+            if self._line_draw is None:
+                raise RuntimeError(
+                    "Debug visualization is enabled but debug draw interface is not initialized. "
+                    "Set command cfg debug_vis=True before environment creation."
+                )
             if not hasattr(self, "path_visualizer"):
                 self.path_visualizer = VisualizationMarkers(self.cfg.path_visualizer_cfg)
             self.path_visualizer.set_visibility(True)
         else:
             if hasattr(self, "path_visualizer"):
                 self.path_visualizer.set_visibility(False)
-            self._line_draw.clear_lines()
+            if self._line_draw is not None:
+                self._line_draw.clear_lines()
 
     def _debug_vis_callback(self, event):
         del event
@@ -342,7 +350,8 @@ class WaypointWindowCommand(CommandTerm):
             num_vis_envs = min(self.num_envs, self.cfg.debug_vis_env_limit)
 
         if num_vis_envs == 0:
-            self._line_draw.clear_lines()
+            if self._line_draw is not None:
+                self._line_draw.clear_lines()
             return
 
         path_pts = self.path_debug_points_w[:num_vis_envs]
@@ -350,8 +359,9 @@ class WaypointWindowCommand(CommandTerm):
         line_starts = path_pts[:, :-1, :].reshape(-1, 3)
         line_ends = path_pts[:, 1:, :].reshape(-1, 3)
 
-        self._line_draw.clear_lines()
-        if line_starts.numel() > 0:
+        if self._line_draw is not None:
+            self._line_draw.clear_lines()
+        if self._line_draw is not None and line_starts.numel() > 0:
             line_colors = self._path_line_colors_single_env * num_vis_envs
             line_widths = self._path_line_widths_single_env * num_vis_envs
             self._line_draw.draw_lines(line_starts.tolist(), line_ends.tolist(), line_colors, line_widths)
@@ -677,7 +687,6 @@ class WaypointWindowCommandCfg(CommandTermCfg):
     degenerate_eps: float = 1.0e-4
     debug_path_points: int = 32
     debug_vis_env_limit: int = 16
-    debug_vis: bool = False
     debug_path_line_width: float = 2.0
     debug_path_line_color_start: tuple[float, float, float, float] = (1.0, 0.2, 0.2, 1.0)
     debug_path_line_color_end: tuple[float, float, float, float] = (1.0, 1.0, 0.1, 1.0)

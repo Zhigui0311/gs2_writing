@@ -6,7 +6,6 @@
 from dataclasses import MISSING
 
 from isaaclab.managers import RewardTermCfg as RewTerm
-from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 
 import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
@@ -75,7 +74,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.waypoint_window.path_dt = 0.10
         self.commands.waypoint_window.waypoint_dt = 0.20
         self.commands.waypoint_window.speed_scale_range = (1.0, 1.0)
-        self.commands.waypoint_window.resample_period_range_s = (1.0e9, 1.0e9)
+        self.commands.waypoint_window.resampling_time_range = (1e6, 1e6)
         self.commands.waypoint_window.path_duration_s_range = (8.0, 8.0)
 
         self.commands.waypoint_window.xy_speed_range_m_s = (0.2, 1.2)
@@ -89,6 +88,9 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.waypoint_window.dip_amplitude_range_m = (0.05, 0.12)
         self.commands.waypoint_window.event_sigma_s_range = (0.15, 0.35)
         self.commands.waypoint_window.event_time_range_s = (1.0, 7.0)
+        self.commands.waypoint_window.degenerate_eps = 1.0e-4
+        self.commands.waypoint_window.debug_path_points = 32
+        self.commands.waypoint_window.debug_vis_env_limit = 64
 
         # Rewards.
         self.rewards.path_progress.weight = 10.0
@@ -111,8 +113,8 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
             "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
-        self.terminations.path_limit.params["max_xy_error"] = 0.5
-        self.terminations.path_limit.params["max_z_error"] = 0.20
+        self.terminations.path_limit.params["max_xy_error"] = 2.0
+        self.terminations.path_limit.params["max_z_error"] = 0.5
 
 
 class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):

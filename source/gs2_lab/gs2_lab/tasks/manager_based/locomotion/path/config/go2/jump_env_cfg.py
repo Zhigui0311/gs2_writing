@@ -50,7 +50,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.commands.waypoint_window.path_dt = 0.10
         self.commands.waypoint_window.waypoint_dt = 0.20
         self.commands.waypoint_window.speed_scale_range = (1.0, 1.0)
-        self.commands.waypoint_window.resample_period_range_s = (1.0e9, 1.0e9)
+        self.commands.waypoint_window.resampling_time_range = (1.0e9, 1.0e9)
         self.commands.waypoint_window.path_duration_s_range = (8.0, 8.0)
 
         self.commands.waypoint_window.xy_speed_range_m_s = (0.2, 1.2)
@@ -64,6 +64,9 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.commands.waypoint_window.dip_amplitude_range_m = (0.05, 0.12)
         self.commands.waypoint_window.event_sigma_s_range = (0.15, 0.35)
         self.commands.waypoint_window.event_time_range_s = (1.0, 7.0)
+        self.commands.waypoint_window.degenerate_eps = 1.0e-4
+        self.commands.waypoint_window.debug_path_points = 32
+        self.commands.waypoint_window.debug_vis_env_limit = 32
 
 
 class UnitreeGo2PathJumpEnvCfg_PLAY(UnitreeGo2PathJumpEnvCfg):

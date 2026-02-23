@@ -170,7 +170,7 @@ def track_path_xy_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> 
         raise ValueError(f"Expected std > 0.0, got {std}.")
 
     term = _get_path_term(env, command_name)
-    error = term.cross_track_error_xy
+    error = term.e_xy
     return torch.exp(-torch.square(error / std))
 
 
@@ -180,7 +180,7 @@ def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) 
         raise ValueError(f"Expected std > 0.0, got {std}.")
 
     term = _get_path_term(env, command_name)
-    error = term.height_error.abs()
+    error = term.e_z.abs()
     return torch.exp(-torch.square(error / std))
 
 

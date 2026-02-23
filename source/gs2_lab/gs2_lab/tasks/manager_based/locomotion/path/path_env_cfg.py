@@ -83,7 +83,7 @@ class CommandsCfg:
         path_dt=MISSING,
         waypoint_dt=MISSING,
         speed_scale_range=MISSING,
-        resample_period_range_s=MISSING,
+        resampling_time_range=MISSING,
         path_duration_s_range=MISSING,
         xy_speed_range_m_s=MISSING,
         xy_accel_max_m_s2=MISSING,
@@ -95,6 +95,9 @@ class CommandsCfg:
         dip_amplitude_range_m=MISSING,
         event_sigma_s_range=MISSING,
         event_time_range_s=MISSING,
+        degenerate_eps=MISSING,
+        debug_path_points=MISSING,
+        debug_vis_env_limit=MISSING,
     )
 
 

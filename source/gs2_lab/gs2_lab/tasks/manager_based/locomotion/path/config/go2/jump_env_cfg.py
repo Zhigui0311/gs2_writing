@@ -88,7 +88,7 @@ class UnitreeGo2PathJumpRewardsCfg(RewardsCfg):
             "no_flight_penalty": MISSING,
         },
     )
-    jump_takeoff = RewTerm(
+    jump_takeoff_upward_velocity = RewTerm(
         func=mdp.jump_takeoff_upward_velocity,
         weight=MISSING,
         params={
@@ -185,15 +185,15 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.path_progress.weight = 1.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.1
 
-        self.rewards.track_path_xy_exp.weight = 1.0
-        self.rewards.track_path_xy_exp.params["std"] = 0.20
+        self.rewards.track_path_xy_exp.weight = 0.5
+        self.rewards.track_path_xy_exp.params["std"] = 0.15
 
-        self.rewards.track_path_z_exp.weight = 0.1
+        self.rewards.track_path_z_exp.weight = 0.5
         self.rewards.track_path_z_exp.params["std"] = 0.15
 
         self.rewards.path_limit_termination.weight = -50.0
 
-        self.rewards.flat_orientation_l2.weight = -2.5
+        self.rewards.flat_orientation_l2.weight = -1.5
         self.rewards.lin_vel_z_l2.weight = 0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
         self.rewards.joint_acc_l2.weight = -2.5e-7
@@ -201,31 +201,31 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_torques_l2.weight = -2.0e-4
         self.rewards.joint_pos_limits.weight = 0.0
 
-        self.rewards.jump_peak_height.weight = 1.6
+        self.rewards.jump_peak_height.weight = 3.0
         self.rewards.jump_peak_height.params["std"] = 0.08
         self.rewards.jump_peak_height.params["amp_min"] = 0.03
         self.rewards.jump_peak_height.params["phase_beta"] = 1.0
         self.rewards.jump_peak_height.params["contact_force_threshold"] = 1.0
         self.rewards.jump_peak_height.params["grounded_scale"] = 0.0
 
-        self.rewards.jump_flight_full_air.weight = 1.2
+        self.rewards.jump_flight_full_air.weight = 5.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.0
 
-        self.rewards.jump_flight_no_air_penalty.weight = -5.0
+        self.rewards.jump_flight_no_air_penalty.weight = -2.0
         self.rewards.jump_flight_no_air_penalty.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_no_air_penalty.params["amp_min"] = 0.03
         self.rewards.jump_flight_no_air_penalty.params["phase_beta"] = 1.0
         self.rewards.jump_flight_no_air_penalty.params["no_flight_penalty"] = 0.3
 
-        self.rewards.jump_takeoff.weight = 0.8
-        self.rewards.jump_takeoff.params["amp_min"] = 0.03
-        self.rewards.jump_takeoff.params["phase_alpha"] = 2.0
-        self.rewards.jump_takeoff.params["phase_beta"] = 1.0
-        self.rewards.jump_takeoff.params["std"] = 0.80
+        self.rewards.jump_takeoff_upward_velocity.weight = 10.0
+        self.rewards.jump_takeoff_upward_velocity.params["amp_min"] = 0.03
+        self.rewards.jump_takeoff_upward_velocity.params["phase_alpha"] = 2.0
+        self.rewards.jump_takeoff_upward_velocity.params["phase_beta"] = 1.0
+        self.rewards.jump_takeoff_upward_velocity.params["std"] = 1.0
 
-        self.rewards.jump_takeoff_tangent_speed.weight = 0.4
+        self.rewards.jump_takeoff_tangent_speed.weight = 0.1
         self.rewards.jump_takeoff_tangent_speed.params["amp_min"] = 0.03
         self.rewards.jump_takeoff_tangent_speed.params["phase_alpha"] = 2.0
         self.rewards.jump_takeoff_tangent_speed.params["phase_beta"] = 1.0
@@ -237,7 +237,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.jump_non_peak_vz_penalty.weight = -0.1
         self.rewards.jump_non_peak_vz_penalty.params["amp_min"] = 0.03
-        self.rewards.jump_non_peak_vz_penalty.params["phase_beta"] = 2.0
+        self.rewards.jump_non_peak_vz_penalty.params["phase_beta"] = 3.0
 
         self.rewards.jump_landing.weight = -0.8
         self.rewards.jump_landing.params["amp_min"] = 0.03

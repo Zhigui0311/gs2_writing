@@ -543,7 +543,7 @@ class WaypointWindowCommand(CommandTerm):
         # Add random jitter within each slot (controlled by event_jitter_ratio)
         # Jitter range: +/- jitter_ratio * slot_duration, clamped to stay within [lower, upper]
         jitter_range = self.cfg.event_jitter_ratio * slot_duration
-        jitter = (torch.rand(num_envs, n_total, device=self.device) * 2 - 1) * jitter_range
+        jitter = (torch.rand(num_envs, n_total, device=self.device) * 2 - 1) * jitter_range.unsqueeze(1)
         mu_raw = torch.clamp(base_times + jitter, lower.unsqueeze(1), upper.unsqueeze(1))
 
         # Sample event widths (Gaussian standard deviations)

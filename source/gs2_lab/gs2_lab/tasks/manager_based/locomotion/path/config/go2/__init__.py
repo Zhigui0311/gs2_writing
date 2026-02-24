@@ -70,3 +70,65 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathWalkPPORunnerWithSymmetryCfg",
     },
 )
+
+# Jump task IDs.
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-Debug-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg_DEBUG",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerCfg",
+    },
+)
+
+# Jump symmetry task IDs.
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-Symmetry-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerWithSymmetryCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-Symmetry-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerWithSymmetryCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Jump-Unitree-Go2-Symmetry-Debug-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.jump_env_cfg:UnitreeGo2PathJumpEnvCfg_DEBUG",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathJumpPPORunnerWithSymmetryCfg",
+    },
+)

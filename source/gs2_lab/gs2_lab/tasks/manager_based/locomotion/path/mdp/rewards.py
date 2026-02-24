@@ -297,7 +297,7 @@ def jump_takeoff_tangent_speed_tracking(
     right_t = torch.minimum(mu + beta * sigma, term.path_end_time)
 
     width_query_t = torch.stack([left_t, right_t], dim=1)
-    width_points_xy = term._interpolate_vector(term.path_xy_w, width_query_t, term.path_vertex_count)
+    width_points_xy = term._interpolate_vector(term.path_xy_w, width_query_t, term.path_vertex_count) # type: ignore
     width_xy = torch.linalg.norm(width_points_xy[:, 1, :] - width_points_xy[:, 0, :], dim=1)
 
     flight_time = 2.0 * torch.sqrt(2.0 * torch.clamp_min(amp, 0.0) / gravity)

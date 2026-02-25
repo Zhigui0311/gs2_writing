@@ -38,6 +38,15 @@ class UnitreeGo2PathJumpRewardsCfg(RewardsCfg):
         weight=MISSING,
         params={"command_name": "waypoint_window", "std": MISSING},
     )
+    track_path_heading_exp = RewTerm(
+        func=mdp.track_path_heading_exp,
+        weight=MISSING,
+        params={
+            "command_name": "waypoint_window",
+            "std": MISSING,
+            "degenerate_neutral": MISSING,
+        },
+    )
     path_limit_termination = RewTerm(
         func=mdp.is_terminated_term,
         weight=MISSING,
@@ -208,6 +217,10 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.track_path_z_exp.weight = 0.5
         self.rewards.track_path_z_exp.params["std"] = 0.15
+
+        self.rewards.track_path_heading_exp.weight = 0.20
+        self.rewards.track_path_heading_exp.params["std"] = 0.45
+        self.rewards.track_path_heading_exp.params["degenerate_neutral"] = True
 
         self.rewards.path_limit_termination.weight = -50.0
 

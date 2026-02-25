@@ -66,6 +66,15 @@ class UnitreeGo2PathWalkRewardsCfg(RewardsCfg):
         weight=MISSING,
         params={"command_name": "waypoint_window", "std": MISSING},
     )
+    track_path_heading_exp = RewTerm(
+        func=mdp.track_path_heading_exp,
+        weight=MISSING,
+        params={
+            "command_name": "waypoint_window",
+            "std": MISSING,
+            "degenerate_neutral": MISSING,
+        },
+    )
     path_limit_termination = RewTerm(
         func=mdp.is_terminated_term,
         weight=MISSING,
@@ -185,14 +194,18 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_z_exp.weight = 1.0
         self.rewards.track_path_z_exp.params["std"] = 0.10
 
-        self.rewards.path_limit_termination.weight = -50.0
+        self.rewards.track_path_heading_exp.weight = 0.60
+        self.rewards.track_path_heading_exp.params["std"] = 0.35
+        self.rewards.track_path_heading_exp.params["degenerate_neutral"] = True
+
+        self.rewards.path_limit_termination.weight = -100.0
 
         self.rewards.flat_orientation_l2.weight = -2.5
-        self.rewards.lin_vel_z_l2.weight = -2.0
+        self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
-        self.rewards.joint_acc_l2.weight = -2.5e-7
-        self.rewards.action_rate_l2.weight = -0.01
-        self.rewards.joint_torques_l2.weight = -2.0e-4
+        self.rewards.joint_acc_l2.weight = -1.0e-7
+        self.rewards.action_rate_l2.weight = -0.005
+        self.rewards.joint_torques_l2.weight = -1.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.0 if USE_ROUGH_TERRAIN else 0.25
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
@@ -204,8 +217,8 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
             "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
-        self.terminations.path_limit.params["max_xy_error"] = 2.0
-        self.terminations.path_limit.params["max_z_error"] = 0.5
+        self.terminations.path_limit.params["max_xy_error"] = 1.0
+        self.terminations.path_limit.params["max_z_error"] = 0.2
 
 
 class UnitreeGo2PathWalkEnvCfg_PLAY(UnitreeGo2PathWalkEnvCfg):

@@ -60,6 +60,34 @@ def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) 
     return torch.exp(-torch.square(error / std))
 
 
+def track_path_heading_exp(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    std: float,
+    degenerate_neutral: bool = True,
+    min_tangent_norm: float = 0.0,
+) -> torch.Tensor:
+    """Reward heading alignment to path tangent in command frame using an exponential kernel."""
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+    if min_tangent_norm < 0.0:
+        raise ValueError(f"Expected min_tangent_norm >= 0.0, got {min_tangent_norm}.")
+
+    term = _get_path_term(env, command_name)
+    tangent_dir_c = term.tangent_dir_c
+
+    cos_error = torch.clamp(tangent_dir_c[:, 0], min=-1.0, max=1.0)
+    heading_error = torch.arccos(cos_error)
+    reward = torch.exp(-torch.square(heading_error / std))
+
+    if degenerate_neutral:
+        tangent_norm = torch.linalg.norm(tangent_dir_c, dim=1)
+        degenerate_mask = term.degenerate_path | (tangent_norm < min_tangent_norm)
+        reward = torch.where(degenerate_mask, torch.zeros_like(reward), reward)
+
+    return reward
+
+
 def _select_primary_jump_event(
     term: WaypointWindowBaseCommand, amp_min: float = 0.03
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:

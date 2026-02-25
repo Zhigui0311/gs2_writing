@@ -1,4 +1,4 @@
-# Path 任务“环形坑 + 位置感知上凸 Command”设计草案（可行性分析）
+# Path 任务“环形 Gap + 位置感知上凸 Command”设计草案（可行性分析）
 
 > 状态：Draft（仅分析与方案，不含代码实现）
 > 适用范围：`path` 系列任务（Go2），重点是 jump 相关训练信号与地形语义对齐
@@ -7,8 +7,8 @@
 
 期望设计：
 
-1. 地形侧：基于 Isaac Lab `terrain_generator`，生成“以平地为主、局部有坑”的子地形。
-2. 坑形态：在 `sub_terrain` 中心附近，按半径规则设置坑（你提出的是圆环坑思路）。
+1. 地形侧：基于 Isaac Lab `terrain_generator`，生成“以平地为主、局部有 gap”的子地形。
+2. Gap 形态：在 `sub_terrain` 中心附近，按半径规则设置 gap（你提出的是圆环 gap 思路）。
 3. Command 侧：每次 command resample 时，不再随机生成上凸（jump 事件），而是根据当前位置/路径与地形关系自动设置上凸。
 4. 本草案暂不讨论下凹（dip）。
 
@@ -17,10 +17,10 @@
 结论：**可行，且可以分阶段低风险落地**。
 
 - 地形生成可行：Isaac Lab 的 `TerrainGenerator` 支持 `sub_terrains` 混合采样，也支持自定义 sub-terrain function。
-- 环形坑表达可行：
+- 环形 Gap 表达可行：
   - 快速路线可先用内置 `MeshGapTerrainCfg`（方形环沟）验证机制；
-  - 目标路线可新增自定义 mesh terrain function，精确做“圆环坑”。
-- command 位置感知可行：当前 `WaypointWindowCommand` 在 `_resample_command` 里已经构建完整路径与 z 事件；可在该阶段改为“按路径与坑位关系”生成 jump 事件时间与幅值。
+  - 目标路线可新增自定义 mesh terrain function，精确做“圆环 gap”。
+- command 位置感知可行：当前 `WaypointWindowCommand` 在 `_resample_command` 里已经构建完整路径与 z 事件；可在该阶段改为“按路径与 gap 位置关系”生成 jump 事件时间与幅值。
 - 训练逻辑一致性可保证：reward 侧已按 `event_amp/event_mu_t/event_sigma_t` 做 jump 阶段门控，保留接口即可复用。
 
 ## 3. 基于现状的关键观察
@@ -34,27 +34,27 @@
 
 ## 4. 方案拆解
 
-## 4.1 地形侧方案（环形坑）
+## 4.1 地形侧方案（环形 Gap）
 
 建议分两层：
 
 ### A. 机制验证层（低成本）
 
-- 使用 `MeshGapTerrainCfg` 作为“环状坑近似”（几何上是方形环沟）。
+- 使用 `MeshGapTerrainCfg` 作为“环状 gap 近似”（几何上是方形环沟）。
 - 把 `sub_terrains` 配成“多数平地 + 少数 gap”。
 - 先验证“地形语义 -> command 上凸触发”的训练闭环是否成立。
 
 ### B. 目标形态层（精确）
 
-- 新增自定义 sub-terrain cfg + function（基于 trimesh），构建真正的圆环坑：
+- 新增自定义 sub-terrain cfg + function（基于 trimesh），构建真正的圆环 gap：
   - 中央安全区（可站立）
-  - 环形坑带（需要跨越）
+  - 环形 gap 带（需要跨越）
   - 外圈平地（可落脚）
 - 参数建议抽象为：
   - `ring_center_offset_xy`（可选，默认中心）
   - `ring_inner_radius_m`
   - `ring_width_m`
-  - `pit_depth_m`
+  - `gap_width_m`
   - `safe_zone_width_m`（可选）
 
 ## 4.2 Command 侧方案（位置感知上凸）
@@ -63,15 +63,15 @@
 
 1. 在 resample 时拿到新 path 的 `path_xy_w`。
 2. 用 `env_origin` 转换到子地形局部坐标，计算路径点到环中心的径向距离 `r(t)`。
-3. 检测路径是否穿越坑带半径区间 `r in [r_inner, r_outer]`。
+3. 检测路径是否穿越 gap 带半径区间 `r in [r_inner, r_outer]`。
 4. 若穿越：
-  - 将 jump 事件中心 `mu_t` 对齐到“预计跨越时刻”（可在进入坑带前加一个 lead time）；
+  - 将 jump 事件中心 `mu_t` 对齐到“预计跨越时刻”（可在进入 gap 带前加一个 lead time）；
   - `event_amp > 0`，由固定值或区间采样；
   - `event_sigma_t` 用稳定窄范围。
 5. 若不穿越：
   - `num_jumps = 0`（或 `event_active=False`），避免无意义起跳。
 
-这样可把“何时起跳”与“前方是否有坑”绑定，减少随机事件对学习目标的污染。
+这样可把“何时起跳”与“前方是否有 gap”绑定，减少随机事件对学习目标的污染。
 
 ## 4.3 与现有 Reward 的兼容性
 
@@ -87,62 +87,61 @@
 - 风险：环半径在地形侧改了，但 command 触发半径没同步。
 - 对策：把环参数集中放到单一 cfg（或共享常量），command 只读取，不重复硬编码。
 
-2. **路径不一定经过环坑，导致 jump 样本稀疏**
-- 风险：如果随机路径常绕开坑，jump 学习信号不足。
+2. **路径不一定经过环形 gap，导致 jump 样本稀疏**
+- 风险：如果随机路径常绕开 gap，jump 学习信号不足。
 - 对策：
-  - 提升坑地形占比；
+  - 提升 gap 地形占比；
   - 约束路径采样使其更易穿越环区；
   - 或在训练早期放宽“判定为穿越”的半径窗口。
 
 3. **触发时机偏差（起跳过早/过晚）**
 - 风险：`mu_t` 对齐不好会导致策略动作相位错位。
-- 对策：引入可调 `lead_time_s`，并在 debug 可视化中同时画出 path、坑带和 jump gate 位置做校准。
+- 对策：引入可调 `lead_time_s`，并在 debug 可视化中同时画出 path、gap 带和 jump gate 位置做校准。
 
 4. **jump 幅值过大导致 early training 不稳定**
 - 风险：机器人早期直接失败，难以学到 flight。
-- 对策：先小幅值 curriculum，再逐步增大；先保证“能过坑”再追求速度与风格。
+- 对策：先小幅值 curriculum，再逐步增大；先保证“能过 gap”再追求速度与风格。
 
 ## 6. 建议参数起点（Go2，供第一轮实验）
 
 以下是可执行的起始区间（不是最终定值）：
 
-- 子地形尺寸：沿用 `8m x 8m`。
-- 环坑几何：
-  - `ring_inner_radius_m`: `1.0 ~ 1.4`
-  - `ring_width_m`: `0.25 ~ 0.45`
-  - `pit_depth_m`: `0.12 ~ 0.22`
+- 子地形尺寸：`12m x 12m`。
+- 环形 gap 几何：
+  - `platform_width_m`: `3.0`
+  - `gap_width_m`: `0.25 ~ 0.45`
 - command 上凸：
   - `jump_amplitude_m`: `0.10 ~ 0.18`（先保守）
   - `event_sigma_s`: `0.15 ~ 0.25`
   - `lead_time_s`: `0.20 ~ 0.40`
 
-核心原则：**坑宽与上凸幅值要成对调参**，目标是“可跳过但不能轻松跨过去”。
+核心原则：**gap 宽与上凸幅值要成对调参**，目标是“可跳过但不能轻松跨过去”。
 
 ## 7. 分阶段实施建议（先机制后性能）
 
 ### Phase 1：机制验证
 
-- 地形：平地 + `MeshGapTerrain`（近似环坑）。
+- 地形：平地 + `MeshGapTerrain`（近似环形 gap）。
 - command：仅把 jump 触发改为位置感知（不动 dip）。
-- 目标：验证“遇坑触发跳，不遇坑不跳”。
+- 目标：验证“遇 gap 触发跳，不遇 gap 不跳”。
 
 ### Phase 2：几何升级
 
-- 引入自定义圆环坑 sub-terrain。
-- 加强 debug 可视化（坑带边界 + path + jump 事件中心）。
+- 引入自定义圆环 gap sub-terrain。
+- 加强 debug 可视化（gap 带边界 + path + jump 事件中心）。
 
 ### Phase 3：训练强化
 
-- 做幅值/速度/坑宽 curriculum。
+- 做幅值/速度/gap 宽 curriculum。
 - 优化通过率、flight 质量与稳定落地。
 
 ## 8. 验收指标（建议）
 
 至少跟踪以下指标：
 
-1. `jump intent precision`：有坑时触发 jump 的比例。
+1. `jump intent precision`：有 gap 时触发 jump 的比例。
 2. `jump intent recall`：需要跳时未触发的比例（越低越好）。
-3. `pit crossing success rate`：跨坑成功率。
+3. `gap crossing success rate`：跨 gap 成功率。
 4. `false jump rate`：无坑场景误跳率。
 5. `episode return` 与 `termination breakdown`（尤其是跌倒/非法接触）。
 
@@ -151,7 +150,7 @@
 这个方案不是“能不能做”的问题，而是“先做哪一层”更关键：
 
 - 先用内置地形做机制闭环，快速验证学习信号；
-- 再升级到圆环坑几何精细化；
+- 再升级到圆环 gap 几何精细化；
 - 全程保持“地形参数与 command 触发参数同源”。
 
 按照这个顺序推进，工程风险和调参成本会明显小于一步到位直接上完整复杂版本。

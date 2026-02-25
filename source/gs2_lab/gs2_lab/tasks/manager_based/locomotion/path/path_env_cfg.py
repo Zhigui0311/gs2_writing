@@ -76,37 +76,28 @@ class MySceneCfg(InteractiveSceneCfg):
 class CommandsCfg:
     """Command specifications for the MDP."""
 
-    base_path = mdp.WindowedPathCommandCfg(
+    waypoint_window = mdp.WaypointWindowCommandCfg(
         asset_name="robot",
-        #
-        # NOTE:
-        # Keep the term definition at the base level, but leave concrete values as MISSING.
-        # Task-specific configs (e.g. Go2 walk/jump) must explicitly set these fields.
-        #
-        resampling_time_range=MISSING,
         debug_vis=MISSING,
         num_waypoints=MISSING,
-        waypoint_spacing_range_m=MISSING,
-        endpoint_distance_range_m=MISSING,
-        endpoint_delta_theta_deg_range=MISSING,
-        control_radius_ratio_range=MISSING,
-        control_delta_theta_deg_range=MISSING,
-        arc_lut_size=MISSING,
-        projection_anchor_count=MISSING,
-        projection_newton_iters=MISSING,
-        projection_eps=MISSING,
-        debug_path_points=MISSING,
-        debug_vis_env_limit=MISSING,
-        path_resample_retry_limit=MISSING,
+        path_dt=MISSING,
+        waypoint_dt=MISSING,
+        speed_scale_range=MISSING,
+        resampling_time_range=MISSING,
+        path_duration_s_range=MISSING,
+        xy_speed_range_m_s=MISSING,
+        xy_accel_max_m_s2=MISSING,
+        yaw_rate_max_rad_s=MISSING,
+        path_base_height_range=MISSING,
         num_jumps=MISSING,
         num_dips=MISSING,
-        path_base_height_range=MISSING,
-        jump_amplitude_range=MISSING,
-        dip_amplitude_range=MISSING,
-        event_length_u_range=MISSING,
-        event_u_min=MISSING,
-        event_u_max=MISSING,
-        event_min_separation_u=MISSING,
+        jump_amplitude_range_m=MISSING,
+        dip_amplitude_range_m=MISSING,
+        event_sigma_s_range=MISSING,
+        event_time_range_s=MISSING,
+        degenerate_eps=MISSING,
+        debug_path_points=MISSING,
+        debug_vis_env_limit=MISSING,
     )
 
 
@@ -128,7 +119,7 @@ class ObservationsCfg:
         base_lin_vel = ObsTerm(func=mdp.base_lin_vel, noise=Unoise(n_min=-0.1, n_max=0.1))
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel, noise=Unoise(n_min=-0.2, n_max=0.2))
         projected_gravity = ObsTerm(func=mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))
-        path_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_path"})
+        path_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "waypoint_window"})
         joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
         joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-1.5, n_max=1.5))
         actions = ObsTerm(func=mdp.last_action)
@@ -189,7 +180,7 @@ class TerminationsCfg:
     path_limit = DoneTerm(
         func=mdp.path_tracking_limit,
         params={
-            "command_name": "base_path",
+            "command_name": "waypoint_window",
             "max_xy_error": MISSING,
             "max_z_error": MISSING,
         },

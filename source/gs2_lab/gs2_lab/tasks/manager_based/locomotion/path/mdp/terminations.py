@@ -32,7 +32,6 @@ def path_tracking_limit(
     """
     term = env.command_manager.get_term(command_name)
 
-    cross_track_bad = term.cross_track_error_xy > max_xy_error
-    height_bad = term.height_error.abs() > max_z_error
+    cross_track_bad = term.e_xy > max_xy_error
+    height_bad = term.e_z.abs() > max_z_error
     return torch.logical_or(cross_track_bad, height_bad)
-

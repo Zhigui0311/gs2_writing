@@ -3,151 +3,27 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Reward functions specific to path-command locomotion."""
+"""Reward functions for path-command locomotion (walk-first minimal set)."""
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
-
-from isaaclab.utils.math import euler_xyz_from_quat
 from isaaclab.envs import mdp
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
-from isaaclab.assets import Articulation
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from .commands import WindowedPathCommand
+    from .commands import WaypointWindowCommand
 
 
-def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WindowedPathCommand:
+def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WaypointWindowCommand:
     """Get the path command term from the command manager."""
     return env.command_manager.get_term(command_name)
-
-
-def _get_jump_phase_params(
-    env: ManagerBasedRLEnv, command_name: str
-) -> tuple[WindowedPathCommand, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Get common jump-phase parameters from the path command term.
-
-    Returns:
-        A tuple containing:
-        - term: The path command term.
-        - u_t: Current path progress in [0, 1].
-        - u_c: Center of the jump event in 'u' space.
-        - l_u: Length of the jump event in 'u' space.
-        - jump_active: Boolean mask indicating if a jump is active.
-    """
-    term = _get_path_term(env, command_name)
-    u_t = torch.clamp(term.u_curr, 0.0, 1.0)
-    u_c = term.z_profile_params[:, 1]
-    l_u = torch.clamp_min(term.z_profile_params[:, 2], 1.0e-6)
-    jump_active = term.jump_active
-    return term, u_t, u_c, l_u, jump_active
-
-
-def _smooth_step(x: torch.Tensor, eps: float) -> torch.Tensor:
-    """Smooth step used by phase gates."""
-    if eps <= 0.0:
-        raise ValueError(f"Expected eps > 0.0, got {eps}.")
-    return 0.5 * (1.0 + torch.tanh(x / eps))
-
-
-def _compute_jump_phase_gates(
-    u_t: torch.Tensor, u_c: torch.Tensor, l_u: torch.Tensor, gate_eps_u: float
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute phase gates for jump events using path progress u.
-
-    Divides the jump event into four phases: pre-jump, takeoff, flight, and post-jump.
-    Each gate is a smooth function of the current path progress u_t.
-
-    Args:
-        u_t: Current path progress in [0, 1], shape (num_envs,).
-        u_c: Center of the jump event in u-space, shape (num_envs,).
-        l_u: Length of the jump event in u-space, shape (num_envs,).
-        gate_eps_u: Smoothness parameter for phase gate transitions.
-
-    Returns:
-        A tuple of four phase gates, each with shape (num_envs,):
-        - g_pre: Pre-jump phase (before takeoff).
-        - g_to: Takeoff phase (leading up to flight).
-        - g_fl: Flight phase (airborne).
-        - g_post: Post-jump phase (after landing).
-    """
-    # Compute jump event boundaries
-    half_len = 0.5 * torch.clamp_min(l_u, 1.0e-6)
-    left = u_c - half_len   # Takeoff start
-    right = u_c + half_len  # Flight end
-
-    # Smooth step functions at key points
-    s_left = _smooth_step(u_t - left, gate_eps_u)    # Transition at left boundary
-    s_center = _smooth_step(u_t - u_c, gate_eps_u)   # Transition at center
-    s_right = _smooth_step(u_t - right, gate_eps_u)  # Transition at right boundary
-
-    # Compose phase gates from smooth steps
-    g_pre = 1.0 - s_left                    # Active before jump event
-    g_to = s_left * (1.0 - s_center)        # Active during takeoff
-    g_fl = s_center * (1.0 - s_right)       # Active during flight
-    g_post = s_right                        # Active after landing
-    return g_pre, g_to, g_fl, g_post
-
-
-def _compute_crouch_window_gate(
-    u_t: torch.Tensor, u_c: torch.Tensor, l_u: torch.Tensor, crouch_window_ratio: float, gate_eps_u: float
-) -> torch.Tensor:
-    """Compute a pre-takeoff crouch gate over a finite window in u-space.
-
-    The crouch window ends at the jump left boundary and extends backward by
-    ``crouch_window_ratio * l_u``:
-        u_left = u_c - 0.5 * l_u
-        u_start = u_left - crouch_window_ratio * l_u
-
-    Gate:
-        g_crouch = S(u_t - u_start) * (1 - S(u_t - u_left))
-    """
-    if crouch_window_ratio <= 0.0:
-        raise ValueError(f"Expected crouch_window_ratio > 0.0, got {crouch_window_ratio}.")
-
-    l_u = torch.clamp_min(l_u, 1.0e-6)
-    u_left = u_c - 0.5 * l_u
-    u_start = u_left - crouch_window_ratio * l_u
-    s_start = _smooth_step(u_t - u_start, gate_eps_u)
-    s_left = _smooth_step(u_t - u_left, gate_eps_u)
-    return s_start * (1.0 - s_left)
-
-
-def _compute_contact_events(
-    env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute full-flight, lift-off, and touchdown events from contact sensor time-state.
-
-    Returns:
-        A tuple containing:
-        - f: A boolean tensor of shape (num_envs,) indicating if the robot is in flight (no contact).
-        - lo: A boolean tensor of shape (num_envs,) indicating a lift-off event in the current step.
-        - td: A boolean tensor of shape (num_envs,) indicating a touchdown event in the current step.
-    """
-    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
-
-    # Check if bodies are currently in contact (contact time > 0)
-    in_contact = contact_sensor.data.current_contact_time[:, sensor_cfg.body_ids] > 0.0
-    # Count active contacts per environment
-    c_curr = torch.sum(in_contact.int(), dim=1)
-    # Flight (F): True if zero contacts
-    f = c_curr == 0
-
-    # Compute transition events for the current step
-    first_air = contact_sensor.compute_first_air(env.step_dt)[:, sensor_cfg.body_ids]
-    first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
-
-    # Lift-off (LO): Currently in flight (f) AND at least one body just entered air
-    lo = torch.logical_and(f, torch.any(first_air, dim=1))
-    # Touchdown (TD): Currently not in flight (~f) AND at least one body just contacted
-    td = torch.logical_and(~f, torch.any(first_contact, dim=1))
-    return f, lo, td
 
 
 def path_progress_tanh(env: ManagerBasedRLEnv, command_name: str, delta_s_scale: float = 0.02) -> torch.Tensor:
@@ -170,7 +46,7 @@ def track_path_xy_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> 
         raise ValueError(f"Expected std > 0.0, got {std}.")
 
     term = _get_path_term(env, command_name)
-    error = term.cross_track_error_xy
+    error = term.e_xy
     return torch.exp(-torch.square(error / std))
 
 
@@ -180,92 +56,298 @@ def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) 
         raise ValueError(f"Expected std > 0.0, got {std}.")
 
     term = _get_path_term(env, command_name)
-    error = term.height_error.abs()
+    error = term.e_z.abs()
     return torch.exp(-torch.square(error / std))
 
 
-def track_ref_vel_xy_exp(
+def _select_primary_jump_event(
+    term: WaypointWindowCommand, amp_min: float = 0.03
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Select the active positive jump event that is closest to current path reference time."""
+    if amp_min < 0.0:
+        raise ValueError(f"Expected amp_min >= 0.0, got {amp_min}.")
+
+    tau = term.path_time_ref
+    active_positive = term.event_active_mask & (term.event_amp > amp_min)
+    has_jump_intent = torch.any(active_positive, dim=1)
+
+    abs_delta_t = torch.abs(term.event_mu_t - tau.unsqueeze(1))
+    inf_value = torch.full_like(abs_delta_t, float("inf"))
+    masked_abs_delta_t = torch.where(active_positive, abs_delta_t, inf_value)
+    closest_idx = torch.argmin(masked_abs_delta_t, dim=1, keepdim=True)
+
+    amp = torch.gather(term.event_amp, dim=1, index=closest_idx).squeeze(1)
+    mu = torch.gather(term.event_mu_t, dim=1, index=closest_idx).squeeze(1)
+    sigma = torch.gather(term.event_sigma_t, dim=1, index=closest_idx).squeeze(1)
+    sigma = torch.clamp_min(sigma, 1.0e-3)
+
+    amp = torch.where(has_jump_intent, amp, torch.zeros_like(amp))
+    mu = torch.where(has_jump_intent, mu, tau)
+    sigma = torch.where(has_jump_intent, sigma, torch.ones_like(sigma))
+    return has_jump_intent, amp, mu, sigma
+
+
+def _gaussian_phase_gate(
+    tau: torch.Tensor,
+    mu: torch.Tensor,
+    sigma: torch.Tensor,
+    center_offset_sigma: float = 0.0,
+    width_scale: float = 1.0,
+) -> torch.Tensor:
+    """Compute a Gaussian phase gate centered at mu + center_offset_sigma * sigma."""
+    if width_scale <= 0.0:
+        raise ValueError(f"Expected width_scale > 0.0, got {width_scale}.")
+
+    gate_center = mu + center_offset_sigma * sigma
+    gate_width = torch.clamp_min(width_scale * sigma, 1.0e-3)
+    normalized = (tau - gate_center) / gate_width
+    return torch.exp(-0.5 * torch.square(normalized))
+
+
+def _full_airborne_mask(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    contact_force_threshold: float,
+) -> torch.Tensor:
+    """Return whether all selected bodies are airborne in each environment."""
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    contact_forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :]
+    in_contact = torch.linalg.norm(contact_forces, dim=-1).max(dim=1)[0] > contact_force_threshold
+    return torch.sum(in_contact.to(torch.long), dim=1) == 0
+
+
+def jump_peak_height_tracking_exp(
     env: ManagerBasedRLEnv,
     command_name: str,
     std: float,
-    ref_step_dt: float,
-    ref_dir_steps: int,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    amp_min: float = 0.03,
+    phase_beta: float = 1.0,
+    sensor_cfg: SceneEntityCfg = SceneEntityCfg("contact_forces", body_names=".*_foot"),
+    contact_force_threshold: float = 1.0,
+    grounded_scale: float = 0.0,
 ) -> torch.Tensor:
-    """Reward XY velocity tracking to a path-derived reference velocity in world frame.
-
-    Design note:
-    - Reference speed magnitude scales linearly with per-env waypoint spacing.
-    - Reference direction comes from a shorter, local front segment (`ref_dir_steps`).
-    """
+    """Reward jump peak height only when feet are fully airborne (or scaled when grounded)."""
     if std <= 0.0:
         raise ValueError(f"Expected std > 0.0, got {std}.")
-    if ref_step_dt <= 0.0:
-        raise ValueError(f"Expected ref_step_dt > 0.0, got {ref_step_dt}.")
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+    if contact_force_threshold < 0.0:
+        raise ValueError(f"Expected contact_force_threshold >= 0.0, got {contact_force_threshold}.")
+    if grounded_scale < 0.0:
+        raise ValueError(f"Expected grounded_scale >= 0.0, got {grounded_scale}.")
 
     term = _get_path_term(env, command_name)
-    num_waypoints = term.window_points_w.shape[1]
-    if ref_dir_steps < 2 or ref_dir_steps > num_waypoints:
+    has_jump_intent, amp, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    peak_gate = _gaussian_phase_gate(term.path_time_ref, mu, sigma, center_offset_sigma=0.0, width_scale=phase_beta)
+
+    asset = env.scene["robot"]
+    base_height_rel = asset.data.root_pos_w[:, 2] - term.path_base_height
+    peak_height_error = base_height_rel - amp
+    peak_height_tracking = torch.exp(-torch.square(peak_height_error / std))
+    full_airborne = _full_airborne_mask(env, sensor_cfg=sensor_cfg, contact_force_threshold=contact_force_threshold)
+    airborne_gate = torch.where(
+        full_airborne,
+        torch.ones_like(peak_height_tracking),
+        torch.full_like(peak_height_tracking, grounded_scale),
+    )
+    return peak_height_tracking * peak_gate * has_jump_intent.to(peak_height_tracking.dtype) * airborne_gate
+
+
+def jump_flight_full_air(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    contact_force_threshold: float = 1.0,
+    amp_min: float = 0.03,
+    phase_beta: float = 1.3,
+) -> torch.Tensor:
+    """Reward full-air state during jump peak phase."""
+    if contact_force_threshold < 0.0:
+        raise ValueError(f"Expected contact_force_threshold >= 0.0, got {contact_force_threshold}.")
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+
+    term = _get_path_term(env, command_name)
+    has_jump_intent, _, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    peak_gate = _gaussian_phase_gate(term.path_time_ref, mu, sigma, center_offset_sigma=0.0, width_scale=phase_beta)
+
+    full_airborne = _full_airborne_mask(env, sensor_cfg=sensor_cfg, contact_force_threshold=contact_force_threshold)
+    return peak_gate * has_jump_intent.to(peak_gate.dtype) * full_airborne.to(peak_gate.dtype)
+
+
+def jump_flight_no_air_penalty(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    contact_force_threshold: float = 1.0,
+    amp_min: float = 0.03,
+    phase_beta: float = 1.3,
+    no_flight_penalty: float = 0.3,
+) -> torch.Tensor:
+    """Penalize non-flight state during jump peak phase."""
+    if contact_force_threshold < 0.0:
+        raise ValueError(f"Expected contact_force_threshold >= 0.0, got {contact_force_threshold}.")
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+    if no_flight_penalty < 0.0:
+        raise ValueError(f"Expected no_flight_penalty >= 0.0, got {no_flight_penalty}.")
+
+    term = _get_path_term(env, command_name)
+    has_jump_intent, _, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    peak_gate = _gaussian_phase_gate(term.path_time_ref, mu, sigma, center_offset_sigma=0.0, width_scale=phase_beta)
+
+    full_airborne = _full_airborne_mask(env, sensor_cfg=sensor_cfg, contact_force_threshold=contact_force_threshold)
+    no_air_mask = (~full_airborne).to(peak_gate.dtype)
+    return peak_gate * has_jump_intent.to(peak_gate.dtype) * no_air_mask * no_flight_penalty
+
+
+def jump_non_peak_vz_abs_penalty(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    amp_min: float = 0.03,
+    phase_beta: float = 1.3,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize vertical velocity magnitude outside peak phase to discourage continuous hopping."""
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+
+    term = _get_path_term(env, command_name)
+    has_jump_intent, _, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    peak_gate = _gaussian_phase_gate(term.path_time_ref, mu, sigma, center_offset_sigma=0.0, width_scale=phase_beta)
+    non_peak_gate = 1.0 - peak_gate
+
+    asset = env.scene[asset_cfg.name]
+    vz_abs = asset.data.root_lin_vel_w[:, 2].abs()
+    return vz_abs * non_peak_gate * has_jump_intent.to(vz_abs.dtype)
+
+
+def jump_takeoff_upward_velocity(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    amp_min: float = 0.03,
+    phase_alpha: float = 1.2,
+    phase_beta: float = 1.3,
+    std: float = 0.80,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Reward takeoff vertical velocity around amplitude-derived ballistic target speed."""
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+
+    term = _get_path_term(env, command_name)
+    has_jump_intent, amp, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    takeoff_gate = _gaussian_phase_gate(
+        term.path_time_ref, mu, sigma, center_offset_sigma=-phase_alpha, width_scale=phase_beta
+    )
+
+    asset = env.scene[asset_cfg.name]
+    # Ballistic estimate for peak-height target: v = sqrt(2 * g * A).
+    target_vz = torch.sqrt(2.0 * 9.81 * torch.clamp_min(amp, 0.0))
+    vz_error = asset.data.root_lin_vel_w[:, 2] - target_vz
+    vz_tracking = torch.exp(-torch.square(vz_error / std))
+    return vz_tracking * takeoff_gate * has_jump_intent.to(vz_tracking.dtype)
+
+
+def jump_takeoff_tangent_speed_tracking(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    amp_min: float = 0.03,
+    phase_alpha: float = 1.2,
+    phase_beta: float = 1.3,
+    std: float = 0.35,
+    height_ratio: float = 0.2,
+    gravity: float = 9.81,
+    ref_speed_min: float = 0.0,
+    ref_speed_max: float = 3.5,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Reward takeoff tangential speed tracking from jump spatial width and ballistic flight time.
+
+    The reference speed is derived from:
+    1) Jump spatial width in XY around event center `mu`, computed by thresholding Gaussian height
+       at `height_ratio * amplitude` which gives boundary offsets `+/- beta * sigma`,
+       where `beta = sqrt(2 * ln(1 / height_ratio))`.
+    2) Ballistic flight-time estimate for peak height `amp`: `t_flight = 2 * sqrt(2 * amp / g)`.
+    3) `v_ref = width_xy / t_flight`, then clamped into `[ref_speed_min, ref_speed_max]`.
+    """
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+    if std <= 0.0:
+        raise ValueError(f"Expected std > 0.0, got {std}.")
+    if height_ratio <= 0.0 or height_ratio >= 1.0:
+        raise ValueError(f"Expected height_ratio in (0, 1), got {height_ratio}.")
+    if gravity <= 0.0:
+        raise ValueError(f"Expected gravity > 0.0, got {gravity}.")
+    if ref_speed_min < 0.0 or ref_speed_min > ref_speed_max:
         raise ValueError(
-            f"Expected ref_dir_steps in [2, {num_waypoints}], got {ref_dir_steps}."
+            f"Expected ref_speed bounds to satisfy 0 <= min <= max, got min={ref_speed_min}, max={ref_speed_max}."
         )
 
-    ref_vel_norm = term.waypoint_spacing_env / ref_step_dt
+    term = _get_path_term(env, command_name)
+    has_jump_intent, amp, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    takeoff_gate = _gaussian_phase_gate(
+        term.path_time_ref, mu, sigma, center_offset_sigma=-phase_alpha, width_scale=phase_beta
+    )
 
-    ref_vel_dir = term.window_points_w[:, ref_dir_steps - 1, :2] - term.window_points_w[:, 0, :2]
-    ref_vel_dir = torch.nn.functional.normalize(ref_vel_dir, dim=1, eps=1.0e-6)
-    ref_vel_w = ref_vel_norm.unsqueeze(1) * ref_vel_dir
+    beta = torch.sqrt(torch.tensor(2.0 * math.log(1.0 / height_ratio), device=sigma.device, dtype=sigma.dtype))
+    left_t = torch.clamp(mu - beta * sigma, min=0.0)
+    right_t = torch.minimum(mu + beta * sigma, term.path_end_time)
 
-    robot: Articulation = env.scene[asset_cfg.name]
-    root_lin_vel_w = robot.data.root_lin_vel_w[:, :2]
+    width_query_t = torch.stack([left_t, right_t], dim=1)
+    width_points_xy = term._interpolate_vector(term.path_xy_w, width_query_t, term.path_vertex_count) # type: ignore
+    width_xy = torch.linalg.norm(width_points_xy[:, 1, :] - width_points_xy[:, 0, :], dim=1)
 
-    lin_vel_xy_err = ref_vel_w - root_lin_vel_w
-    lin_vel_xy_err_norm = torch.linalg.norm(lin_vel_xy_err, dim=1)
-    return torch.exp(-torch.square(lin_vel_xy_err_norm / std))
+    flight_time = 2.0 * torch.sqrt(2.0 * torch.clamp_min(amp, 0.0) / gravity)
+    flight_time = torch.clamp_min(flight_time, 1.0e-3)
+    ref_tangent_speed = width_xy / flight_time
+    ref_tangent_speed = torch.clamp(ref_tangent_speed, min=ref_speed_min, max=ref_speed_max)
+
+    tangent_vec = width_points_xy[:, 1, :] - width_points_xy[:, 0, :]
+    tangent_norm = torch.linalg.norm(tangent_vec, dim=1)
+    tangent_dir = tangent_vec / torch.clamp_min(tangent_norm.unsqueeze(1), 1.0e-6)
+
+    asset = env.scene[asset_cfg.name]
+    v_xy = asset.data.root_lin_vel_w[:, :2]
+    v_tangent = torch.sum(v_xy * tangent_dir, dim=1)
+    v_tangent = torch.clamp_min(v_tangent, 0.0)
+
+    speed_error = v_tangent - ref_tangent_speed
+    speed_tracking = torch.exp(-torch.square(speed_error / std))
+    return speed_tracking * takeoff_gate * has_jump_intent.to(speed_tracking.dtype)
 
 
-def track_path_heading_tangent_exp(
+def jump_landing_stability_penalty(
     env: ManagerBasedRLEnv,
     command_name: str,
-    std: float,
+    amp_min: float = 0.03,
+    phase_alpha: float = 1.2,
+    phase_beta: float = 1.3,
+    vz_tol: float = 0.10,
+    ang_vel_xy_scale: float = 0.25,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    eps: float = 1.0e-6,
-    tangent_min_norm: float = 1.0e-6,
 ) -> torch.Tensor:
-    """Reward heading alignment with the Bezier-path tangent direction using an exponential kernel."""
-    if std <= 0.0:
-        raise ValueError(f"Expected std > 0.0, got {std}.")
-    if eps <= 0.0:
-        raise ValueError(f"Expected eps > 0.0, got {eps}.")
-    if tangent_min_norm < 0.0:
-        raise ValueError(f"Expected tangent_min_norm >= 0.0, got {tangent_min_norm}.")
+    """Penalize hard landing and excessive body angular velocity near landing phase."""
+    if phase_beta <= 0.0:
+        raise ValueError(f"Expected phase_beta > 0.0, got {phase_beta}.")
+    if vz_tol < 0.0:
+        raise ValueError(f"Expected vz_tol >= 0.0, got {vz_tol}.")
+    if ang_vel_xy_scale < 0.0:
+        raise ValueError(f"Expected ang_vel_xy_scale >= 0.0, got {ang_vel_xy_scale}.")
 
     term = _get_path_term(env, command_name)
-    robot: Articulation = env.scene[asset_cfg.name]
+    has_jump_intent, _, mu, sigma = _select_primary_jump_event(term, amp_min=amp_min)
+    landing_gate = _gaussian_phase_gate(
+        term.path_time_ref, mu, sigma, center_offset_sigma=phase_alpha, width_scale=phase_beta
+    )
 
-    _, _, yaw = euler_xyz_from_quat(robot.data.root_quat_w)
-    heading_dir = torch.stack([torch.cos(yaw), torch.sin(yaw)], dim=1)
-
-    p0_xy, p1_xy, p2_xy = term.bezier_control_points_xy
-    u_curr = torch.clamp(term.u_curr, 0.0, 1.0).unsqueeze(1)
-
-    tangent = 2.0 * ((1.0 - u_curr) * (p1_xy - p0_xy) + u_curr * (p2_xy - p1_xy))
-    tangent_norm = torch.linalg.norm(tangent, dim=1, keepdim=True)
-
-    chord = p2_xy - p0_xy
-    chord_norm = torch.linalg.norm(chord, dim=1, keepdim=True)
-
-    tangent_dir = tangent / torch.clamp_min(tangent_norm, eps)
-    chord_dir = chord / torch.clamp_min(chord_norm, eps)
-
-    use_chord = tangent_norm.squeeze(1) < tangent_min_norm
-    path_dir = torch.where(use_chord.unsqueeze(1), chord_dir, tangent_dir)
-
-    valid_dir = torch.logical_or(~use_chord, chord_norm.squeeze(1) >= tangent_min_norm)
-    alignment = torch.clamp(torch.sum(heading_dir * path_dir, dim=1), min=-1.0, max=1.0)
-    error = 1.0 - alignment
-    reward = torch.exp(-torch.square(error / std))
-    return reward * valid_dir.to(reward.dtype)
+    asset = env.scene[asset_cfg.name]
+    downward_impact = torch.clamp_min(-asset.data.root_lin_vel_w[:, 2] - vz_tol, 0.0)
+    ang_vel_xy = torch.linalg.norm(asset.data.root_ang_vel_w[:, :2], dim=1)
+    landing_penalty = downward_impact + ang_vel_xy_scale * ang_vel_xy
+    return landing_penalty * landing_gate * has_jump_intent.to(landing_penalty.dtype)
 
 
 def path_feet_air_time(
@@ -273,21 +355,32 @@ def path_feet_air_time(
     command_name: str,
     sensor_cfg: SceneEntityCfg,
     threshold: float = 0.5,
-    s_min_spacing_ratio: float = 0.8,
+    ref_speed_min: float = 0.1,
 ) -> torch.Tensor:
-    """Reward foot air-time at touchdown when the path window still requires forward travel.
+    """Reward foot air-time at touchdown when path reference speed is active.
 
-    This mirrors the velocity-task air-time reward shape (can be positive or negative) while
-    replacing the command-magnitude gate with a path-aware gate based on `window_arc_len`.
+    Compared with the velocity-task `feet_air_time`, this version uses path semantics
+    for motion gating instead of velocity-command magnitude.
     """
     if threshold < 0.0:
         raise ValueError(f"Expected threshold >= 0.0, got {threshold}.")
-    if s_min_spacing_ratio < 0.0:
-        raise ValueError(f"Expected s_min_spacing_ratio >= 0.0, got {s_min_spacing_ratio}.")
+    if ref_speed_min < 0.0:
+        raise ValueError(f"Expected ref_speed_min >= 0.0, got {ref_speed_min}.")
 
     term = _get_path_term(env, command_name)
-    s_min = s_min_spacing_ratio * term.waypoint_spacing_env
-    active_mask = term.window_arc_len > s_min
+
+    if term.window_points_w.shape[1] >= 2:
+        waypoint_dt = float(term.cfg.waypoint_dt)
+        if waypoint_dt <= 0.0:
+            raise ValueError(f"Expected waypoint_dt > 0.0, got {waypoint_dt}.")
+        ref_speed = (
+            torch.linalg.norm(term.window_points_w[:, 1, :2] - term.window_points_w[:, 0, :2], dim=1) / waypoint_dt
+        )
+    else:
+        # Fallback for degenerate one-waypoint configs.
+        ref_speed = torch.clamp_min(term.progress_delta / env.step_dt, 0.0)
+
+    active_mask = ref_speed > ref_speed_min
 
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
@@ -299,496 +392,25 @@ def path_feet_air_time(
 def path_stand_still_joint_deviation_l1(
     env: ManagerBasedRLEnv,
     command_name: str,
-    s_threshold_spacing_ratio: float = 2.0,
-    s_softness_spacing_ratio: float = 0.0,
+    ref_speed_max: float = 0.06,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Penalize joint deviation near path completion using a path-length gate.
-
-    Compared with the velocity-task stand-still term (gated by near-zero velocity command),
-    this term is gated by path semantics: it activates when future window arc-length is small.
-    This makes it a terminal-phase stabilization term instead of a full-horizon posture prior.
-
-    - If `s_softness_spacing_ratio > 0`, use a smooth sigmoid gate.
-    - Otherwise, use a hard threshold gate.
-    """
-    if s_threshold_spacing_ratio < 0.0:
-        raise ValueError(f"Expected s_threshold_spacing_ratio >= 0.0, got {s_threshold_spacing_ratio}.")
-    if s_softness_spacing_ratio < 0.0:
-        raise ValueError(f"Expected s_softness_spacing_ratio >= 0.0, got {s_softness_spacing_ratio}.")
+    """Penalize joint deviation from default pose when path reference speed is near zero."""
+    if ref_speed_max < 0.0:
+        raise ValueError(f"Expected ref_speed_max >= 0.0, got {ref_speed_max}.")
 
     term = _get_path_term(env, command_name)
-    s_threshold = s_threshold_spacing_ratio * term.waypoint_spacing_env
-    if s_softness_spacing_ratio > 0.0:
-        s_softness = s_softness_spacing_ratio * term.waypoint_spacing_env
-        stand_gate = torch.sigmoid((s_threshold - term.window_arc_len) / torch.clamp_min(s_softness, 1.0e-6))
+
+    if term.window_points_w.shape[1] >= 2:
+        waypoint_dt = float(term.cfg.waypoint_dt)
+        if waypoint_dt <= 0.0:
+            raise ValueError(f"Expected waypoint_dt > 0.0, got {waypoint_dt}.")
+        ref_speed = (
+            torch.linalg.norm(term.window_points_w[:, 1, :2] - term.window_points_w[:, 0, :2], dim=1) / waypoint_dt
+        )
     else:
-        stand_gate = (term.window_arc_len < s_threshold).to(term.window_arc_len.dtype)
-
-    joint_deviation = mdp.joint_deviation_l1(env, asset_cfg)
-    return joint_deviation * stand_gate.to(joint_deviation.dtype)
-
-
-def jump_takeoff_lo_bonus(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-) -> torch.Tensor:
-    """Takeoff lift-off bonus: g_to * LO."""
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    _, g_to, _, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-    _, lo, _ = _compute_contact_events(env, sensor_cfg)
-    reward = g_to * lo.to(g_to.dtype)
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_crouch_prep_exp(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    dz_target: float,
-    sigma_dz: float,
-    crouch_window_ratio: float = 0.30,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Pre-takeoff crouch shaping reward.
-
-    This reward encourages a moderate downward preload before takeoff by matching
-    the base downward offset against a target inside a finite pre-takeoff window:
-
-        dz = max(z_ref - z, 0)
-        r = g_crouch * exp(-((dz - dz_target) / sigma_dz)^2) * I[jump_active]
-    """
-    if dz_target < 0.0:
-        raise ValueError(f"Expected dz_target >= 0.0, got {dz_target}.")
-    if sigma_dz <= 0.0:
-        raise ValueError(f"Expected sigma_dz > 0.0, got {sigma_dz}.")
-
-    term, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    g_crouch = _compute_crouch_window_gate(
-        u_t=u_t,
-        u_c=u_c,
-        l_u=l_u,
-        crouch_window_ratio=crouch_window_ratio,
-        gate_eps_u=gate_eps_u,
-    )
-
-    robot: Articulation = env.scene[asset_cfg.name]
-    z = robot.data.root_pos_w[:, 2]
-    z_ref = term.window_points_w[:, 0, 2]
-    dz = torch.clamp(z_ref - z, min=0.0)
-
-    reward = g_crouch * torch.exp(-torch.square((dz - dz_target) / sigma_dz))
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_takeoff_vz_exp(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    v_z_target: float,
-    sigma_vz: float,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Takeoff vertical speed tracking.
-
-    This is a *shaping* reward that encourages the robot to achieve a desired vertical
-    takeoff speed during the takeoff window of a commanded jump event:
-
-        r = g_to(u_t) * exp(-((v_z - v_z_target) / sigma_vz)^2) * I[jump_active]
-
-    where:
-    - ``g_to(u_t)`` is a smooth gate that activates only in the *takeoff* phase of the jump
-      (derived from ``WindowedPathCommand.z_profile_params = [A, u_c, L_u]``).
-    - ``I[jump_active]`` ensures this term is zero for paths without a jump event.
-    - ``v_z`` is the base linear velocity in world frame (m/s), i.e. ``root_lin_vel_w[:, 2]``.
-
-    Design notes (why ``v_z_target`` is a hyper-parameter, not computed from the command):
-    - The path command provides geometry (e.g. jump amplitude ``A`` and event extent in ``u``),
-      but it does not define a unique time parameterization (i.e. it does not provide ``du/dt``).
-      Without an explicit time scale, a "command-derived" vertical speed target is under-determined.
-    - In this implementation, ``v_z_target`` is intentionally treated as an *actionable takeoff impulse*
-      target: a single, task-level knob that sets how aggressively the robot should push upward.
-      It can be tuned to work well with the chosen flight-height shaping (e.g. ``h_margin``) and
-      the robot's dynamics.
-    - A useful sanity check for tuning: in a simple ballistic approximation, a takeoff speed
-      ``v_z_target`` corresponds to a peak height gain of approximately ``v_z_target^2 / (2 g)``.
-      This is only a rough intuition (real motion is not pure ballistic), but helps relate
-      ``v_z_target`` to desired clearance.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g. ``"base_path"``).
-        v_z_target: Desired vertical takeoff speed in world frame (m/s).
-        sigma_vz: Standard deviation of the exponential kernel (m/s). Smaller values enforce
-            tighter tracking around ``v_z_target``.
-        gate_eps_u: Smoothness (in ``u`` units) for phase gates.
-        asset_cfg: Scene entity configuration for the robot articulation.
-
-    Returns:
-        Reward tensor of shape ``(num_envs,)``.
-    """
-    if sigma_vz <= 0.0:
-        raise ValueError(f"Expected sigma_vz > 0.0, got {sigma_vz}.")
-
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    _, g_to, _, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    robot: Articulation = env.scene[asset_cfg.name]
-    # Base linear velocity in world frame; vertical axis is +Z (m/s).
-    v_z = robot.data.root_lin_vel_w[:, 2]
-    reward = g_to * torch.exp(-torch.square((v_z - v_z_target) / sigma_vz))
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_takeoff_vtangent_exp(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sigma_vf: float,
-    v_tangent_ref_dt: float,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Takeoff tangential (path-tangent) speed tracking.
-
-    The "tangent" direction is defined by the local path segment from the first waypoint to the second
-    waypoint. We reward matching the robot's XY velocity projected onto that unit tangent direction:
-
-        v_tangent = <v_xy, t_hat>
-        v_tangent_target = waypoint_spacing_env / v_tangent_ref_dt
-        r = g_to * exp(-((v_tangent - v_tangent_target) / sigma_vf)^2) * I[jump_active]
-
-    Note:
-        This term only constrains the tangential component along the path direction (a scalar), not the full XY
-        velocity.
-    """
-    if sigma_vf <= 0.0:
-        raise ValueError(f"Expected sigma_vf > 0.0, got {sigma_vf}.")
-    if v_tangent_ref_dt <= 0.0:
-        raise ValueError(f"Expected v_tangent_ref_dt > 0.0, got {v_tangent_ref_dt}.")
-
-    term, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    _, g_to, _, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    eps = 1.0e-6
-    if term.window_points_w.shape[1] < 2:
-        raise ValueError(f"Expected at least 2 waypoints, got {term.window_points_w.shape[1]}.")
-
-    robot: Articulation = env.scene[asset_cfg.name]
-    tangent = term.window_points_w[:, 1, :2] - term.window_points_w[:, 0, :2]
-    tangent_norm = torch.linalg.norm(tangent, dim=1, keepdim=True)
-    tangent_dir = tangent / torch.clamp_min(tangent_norm, eps)
-    valid = tangent_norm.squeeze(1) >= eps
-    tangent_xy = torch.where(valid.unsqueeze(1), tangent_dir, torch.zeros_like(tangent_dir))
-
-    v_tangent = torch.sum(robot.data.root_lin_vel_w[:, :2] * tangent_xy, dim=1)
-    v_tangent_target = term.waypoint_spacing_env / v_tangent_ref_dt
-
-    reward = g_to * torch.exp(-torch.square((v_tangent - v_tangent_target) / sigma_vf))
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_flight_air_bonus(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-) -> torch.Tensor:
-    """Flight air bonus: reward being airborne during the jump flight phase.
-
-    Reward formulation: r = g_fl * F
-    - g_fl: flight phase gate (active between takeoff and landing windows)
-    - F: flight indicator (True when no body parts contact ground)
-    """
-    # Get jump phase params and compute flight gate
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    _, _, g_fl, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    # Get flight state from contact sensor
-    f, _, _ = _compute_contact_events(env, sensor_cfg)
-
-    # Reward: flight gate * flight indicator, masked by jump_active
-    reward = g_fl * f.to(g_fl.dtype)
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_flight_height_exp(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    h_margin: float,
-    sigma_h: float,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Flight height tracking reward: g_fl * exp(-((z - z_star) / sigma_h)^2).
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        h_margin: Target height margin above reference path height (m).
-        sigma_h: Standard deviation of exponential kernel (m).
-        gate_eps_u: Smoothness parameter for flight phase gate.
-        asset_cfg: Robot articulation configuration.
-
-    Returns:
-        Reward tensor of shape (num_envs,).
-    """
-    if sigma_h <= 0.0:
-        raise ValueError(f"Expected sigma_h > 0.0, got {sigma_h}.")
-
-    # Get jump phase parameters
-    term, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute flight phase gate
-    _, _, g_fl, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    # Get current base height
-    robot: Articulation = env.scene[asset_cfg.name]
-    z = robot.data.root_pos_w[:, 2]
-
-    # Compute target height
-    z_ref = term.window_points_w[:, 0, 2]
-    z_star = z_ref + h_margin
-
-    reward = g_fl * torch.exp(-torch.square((z - z_star) / sigma_h))
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_flight_attitude_l2(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Flight attitude penalty: g_fl * (roll^2 + pitch^2).
-
-    This term penalizes excessive roll and pitch angles during the jump flight phase,
-    encouraging the robot to maintain a level body posture for stable landing.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        gate_eps_u: Smoothness parameter for flight phase gate.
-        asset_cfg: Robot articulation configuration.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute flight phase gate
-    _, _, g_fl, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    # Get roll and pitch angles from base quaternion
-    robot: Articulation = env.scene[asset_cfg.name]
-    roll, pitch, _ = euler_xyz_from_quat(robot.data.root_quat_w)
-
-    # L2 penalty on roll and pitch
-    theta_rp = torch.stack([roll, pitch], dim=1)
-    penalty = torch.sum(torch.square(theta_rp), dim=1)
-
-    reward = g_fl * penalty
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_flight_ang_vel_l2(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Flight angular velocity penalty: g_fl * (omega_x^2 + omega_y^2).
-
-    This term penalizes excessive roll and pitch angular velocities during the jump
-    flight phase, encouraging the robot to maintain a stable body orientation.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        gate_eps_u: Smoothness parameter for flight phase gate.
-        asset_cfg: Robot articulation configuration.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute flight phase gate
-    _, _, g_fl, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    # Get angular velocity around X and Y axes (roll rate, pitch rate)
-    robot: Articulation = env.scene[asset_cfg.name]
-    omega_xy = robot.data.root_ang_vel_w[:, :2]
-
-    # L2 penalty on angular velocity
-    penalty = torch.sum(torch.square(omega_xy), dim=1)
-
-    reward = g_fl * penalty
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_landing_td_bonus(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-) -> torch.Tensor:
-    """Landing touchdown bonus: g_post * TD.
-
-    This reward encourages the robot to successfully make ground contact during the
-    landing (post-jump) phase of a jump event.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
-        gate_eps_u: Smoothness parameter for landing phase gate.
-
-    Returns:
-        Reward tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute landing (post-jump) phase gate
-    _, _, _, g_post = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-    # Detect touchdown event from contact sensor
-    _, _, td = _compute_contact_events(env, sensor_cfg)
-
-    reward = g_post * td.to(g_post.dtype)
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_landing_impact_l1(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Landing impact penalty: g_post * TD * |v_z|.
-
-    This term penalizes high vertical impact velocity at touchdown, encouraging
-    the robot to achieve a soft and stable landing.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
-        gate_eps_u: Smoothness parameter for landing phase gate.
-        asset_cfg: Robot articulation configuration.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute landing (post-jump) phase gate
-    _, _, _, g_post = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-    # Detect touchdown event from contact sensor
-    _, _, td = _compute_contact_events(env, sensor_cfg)
-
-    # Get vertical velocity magnitude
-    robot: Articulation = env.scene[asset_cfg.name]
-    v_z = torch.abs(robot.data.root_lin_vel_w[:, 2])
-
-    reward = g_post * td.to(g_post.dtype) * v_z
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_landing_attitude_l2(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    gate_eps_u: float = 0.03,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Landing attitude penalty: g_post * (roll^2 + pitch^2).
-
-    This term penalizes excessive roll and pitch angles at touchdown, encouraging
-    the robot to maintain a level body posture for stable landing.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        gate_eps_u: Smoothness parameter for landing phase gate.
-        asset_cfg: Robot articulation configuration.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute landing (post-jump) phase gate
-    _, _, _, g_post = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-
-    # Get roll and pitch angles from base quaternion
-    robot: Articulation = env.scene[asset_cfg.name]
-    roll, pitch, _ = euler_xyz_from_quat(robot.data.root_quat_w)
-
-    # L2 penalty on roll and pitch
-    theta_rp = torch.stack([roll, pitch], dim=1)
-    penalty = torch.sum(torch.square(theta_rp), dim=1)
-
-    reward = g_post * penalty
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_early_flight_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-) -> torch.Tensor:
-    """Early flight penalty: g_pre * F.
-
-    This penalty prevents the robot from taking off before the designated takeoff
-    phase by penalizing any flight (zero contact) during the pre-jump phase.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
-        gate_eps_u: Smoothness parameter for pre-jump phase gate.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute pre-jump phase gate
-    g_pre, _, _, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-    # Detect flight state from contact sensor
-    f, _, _ = _compute_contact_events(env, sensor_cfg)
-
-    reward = g_pre * f.to(g_pre.dtype)
-    return reward * jump_active.to(reward.dtype)
-
-
-def jump_noair_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    gate_eps_u: float = 0.03,
-) -> torch.Tensor:
-    """No-air penalty: g_fl * (1 - F).
-
-    This penalty ensures the robot actually becomes airborne during the jump flight
-    phase by penalizing any ground contact when the robot should be in flight.
-
-    Args:
-        env: The manager-based RL environment.
-        command_name: Name of the command term (e.g., "base_path").
-        sensor_cfg: Contact sensor configuration for detecting foot-ground contact.
-        gate_eps_u: Smoothness parameter for flight phase gate.
-
-    Returns:
-        Penalty tensor of shape (num_envs,).
-    """
-    # Get jump phase parameters
-    _, u_t, u_c, l_u, jump_active = _get_jump_phase_params(env, command_name)
-    # Compute flight phase gate
-    _, _, g_fl, _ = _compute_jump_phase_gates(u_t, u_c, l_u, gate_eps_u)
-    # Detect flight state from contact sensor
-    f, _, _ = _compute_contact_events(env, sensor_cfg)
-
-    reward = g_fl * (~f).to(g_fl.dtype)
-    return reward * jump_active.to(reward.dtype)
+        # Fallback for degenerate one-waypoint configs.
+        ref_speed = torch.clamp_min(term.progress_delta / env.step_dt, 0.0)
+
+    stand_still_mask = ref_speed < ref_speed_max
+    return mdp.joint_deviation_l1(env, asset_cfg) * stand_still_mask.to(dtype=term.progress_delta.dtype)

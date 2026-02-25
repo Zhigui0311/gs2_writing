@@ -41,7 +41,7 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.4,
-            gap_width_range=(0.2, 0.35),
+            gap_width_range=(0.10, 0.35),
             platform_width=3.0,
         ),
     },
@@ -113,6 +113,17 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
             "ref_speed_min": 0.1,
         },
     )
+    jump_flight_full_air = RewTerm(
+        func=mdp.jump_flight_full_air,
+        weight=MISSING,
+        params={
+            "command_name": "waypoint_window",
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
+            "contact_force_threshold": MISSING,
+            "amp_min": MISSING,
+            "phase_beta": MISSING,
+        },
+    )
     path_stand_still_joint_deviation_l1 = RewTerm(
         func=mdp.path_stand_still_joint_deviation_l1,
         weight=MISSING,
@@ -152,8 +163,8 @@ class UnitreeGo2PathGapJumpCommandsCfg(BaseCommandsCfg):
         terrain_nominal_clearance_range_m=(0.32, 0.34),
         gap_min_width_m=0.10,
         gap_event_time_margin_s=0.25,
-        gap_jump_amp_scale=0.70,
-        gap_jump_amp_bias_m=0.02,
+        gap_jump_amp_scale=1.0,
+        gap_jump_amp_bias_m=0.05,
         gap_jump_amp_clamp_m=(0.08, 0.30),
         gap_jump_sigma_scale=0.45,
         gap_jump_sigma_clamp_s=(0.12, 0.35),
@@ -211,7 +222,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_heading_exp.params["std"] = 0.45
         self.rewards.track_path_heading_exp.params["degenerate_neutral"] = True
 
-        self.rewards.path_limit_termination.weight = -100.0
+        self.rewards.path_limit_termination.weight = -20.0
         self.rewards.illegal_contact_termination.weight = -50.0
         self.rewards.flat_orientation_l2.weight = -2.5
         self.rewards.lin_vel_z_l2.weight = -0.0
@@ -221,6 +232,10 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_torques_l2.weight = -1.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
+        self.rewards.jump_flight_full_air.weight = 8.0
+        self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
+        self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
+        self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
         self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06
         self.rewards.joint_pos_limits.weight = 0.0
@@ -229,7 +244,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
             "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
-        self.terminations.path_limit.params["max_xy_error"] = 1.5
+        self.terminations.path_limit.params["max_xy_error"] = 0.8
         self.terminations.path_limit.params["max_z_error"] = 0.2
 
 
@@ -248,7 +263,7 @@ class UnitreeGo2PathGapJumpEnvCfg_PLAY(UnitreeGo2PathGapJumpEnvCfg):
             self.scene.terrain.terrain_generator.curriculum = False
 
         self.observations.policy.enable_corruption = False
-        self.commands.waypoint_window.debug_vis = True
+        self.commands.waypoint_window.debug_vis = False
 
 
 class UnitreeGo2PathGapJumpEnvCfg_DEBUG(UnitreeGo2PathGapJumpEnvCfg):

@@ -60,7 +60,7 @@
 
 ## 5. 重要接口/配置变更清单
 - 新增或重命名 command cfg：
-`z_profile_mode`、`terrain_nominal_clearance_range_m`、`terrain_raycast_start_z_m`、`terrain_raycast_max_dist_m`、`gap_min_width_m`、`gap_jump_*`
+`z_profile_mode`、`terrain_nominal_clearance_range_m`、`terrain_raycast_start_height_m`、`terrain_raycast_max_dist_m`、`gap_min_width_m`、`gap_jump_*`
 - terrain 命名：
 `ring_pit` -> `ring_gap`，`HfRingPit...` -> `...Gap...`
 - 参数语义：
@@ -77,3 +77,22 @@
 - 以 IsaacLab 的 gap 标准语义为准，不保留 pit 几何。
 - 先保证机制闭环，再做参数精调。
 - 训练脚本 `train.py/play.py` 不由 AI 自动执行。
+
+## 8. Step 4-6 落地基线（2026-02-25）
+- Step 4（Gap 感知事件）：
+  - `z_profile_mode="terrain_gap_adaptive"` 时，基于 `terrain_hit_mask/path_valid_mask` 仅提取首个有效 gap 段。
+  - 一个 gap 只生成一个 jump 事件（写入事件槽 0），其余事件槽清零。
+  - `gap_width` 不足 `gap_min_width_m` 时不触发 jump（事件全部 inactive）。
+- Step 5（Z 统一）：
+  - 统一路径 z 合成：`path_z = path_base_z + event_z`。
+  - adaptive 模式下 `path_base_z = terrain_z + terrain_nominal_clearance`。
+  - `window_z` 与 debug 轨迹 z 都改为直接插值 `path_z_w`，不再单独用 `path_base_height + event_z`。
+  - `jump_peak_height_tracking_exp` 的基准高度对齐到 `terrain_z_now + terrain_nominal_clearance`。
+- Step 6（默认策略）：
+  - walk/jump/gapjump 默认均设为 `terrain_gap_adaptive`，并启用 `terrain_height_query_enabled=True`。
+  - 统一首版参数：`gap_min_width_m=0.10`、`gap_event_time_margin_s=0.25`、
+    `gap_jump_amp_scale=0.70`、`gap_jump_amp_bias_m=0.02`、
+    `gap_jump_amp_clamp_m=(0.08,0.30)`、`gap_jump_sigma_scale=0.45`、
+    `gap_jump_sigma_clamp_s=(0.12,0.35)`。
+- legacy 回退：
+  - 保留 `z_profile_mode="legacy_random"` 作为 A/B 和故障回滚开关。

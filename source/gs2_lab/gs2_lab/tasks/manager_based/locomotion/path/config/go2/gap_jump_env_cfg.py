@@ -17,14 +17,13 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
 from gs2_lab.tasks.manager_based.locomotion.path.path_env_cfg import CurriculumCfg, LocomotionPathEnvCfg, RewardsCfg
-from gs2_lab.tasks.manager_based.locomotion.path.terrains import HfRingPitTerrainCfg
 
 # Pre-defined robot config
 from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
 
 
 GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
-    size=(8.0, 8.0),
+    size=(12.0, 12.0),
     border_width=20.0,
     num_rows=10,
     num_cols=20,
@@ -35,13 +34,10 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
     curriculum=True,
     sub_terrains={
         "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
-        "ring_pit": HfRingPitTerrainCfg(
+        "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.4,
-            border_width=0.25,
-            ring_inner_radius_range_m=(1.0, 1.4),
-            ring_width_range_m=(0.25, 0.45),
-            pit_depth_range_m=(0.12, 0.22),
-            ring_center_offset_xy_m=(0.0, 0.0),
+            gap_width_range=(0.1, 0.45),
+            platform_width=3.0,
         ),
     },
 )

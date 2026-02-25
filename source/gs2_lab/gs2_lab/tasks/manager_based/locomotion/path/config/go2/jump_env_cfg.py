@@ -50,6 +50,24 @@ class UnitreeGo2PathJumpRewardsCfg(RewardsCfg):
     joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=MISSING)
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=MISSING)
     joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=MISSING)
+    joint_deviation_l1_hip = RewTerm(
+        func=mdp.joint_deviation_l1,
+        weight=MISSING,
+        params={
+            "asset_cfg": SceneEntityCfg(
+                "robot",
+                joint_names=[".*_hip_.*"],
+            ),
+        },
+    )
+    feet_slide = RewTerm(
+        func=mdp.feet_slide,
+        weight=MISSING,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*_foot"),
+        },
+    )
     joint_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=MISSING)
 
     jump_peak_height = RewTerm(
@@ -193,12 +211,14 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.path_limit_termination.weight = -50.0
 
-        self.rewards.flat_orientation_l2.weight = -1.5
+        self.rewards.flat_orientation_l2.weight = -2.5
         self.rewards.lin_vel_z_l2.weight = 0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
-        self.rewards.joint_acc_l2.weight = -2.5e-7
-        self.rewards.action_rate_l2.weight = -0.01
-        self.rewards.joint_torques_l2.weight = -2.0e-4
+        self.rewards.joint_acc_l2.weight = -1.0e-7
+        self.rewards.action_rate_l2.weight = -0.005
+        self.rewards.joint_torques_l2.weight = -1.0e-4
+        self.rewards.joint_deviation_l1_hip.weight = -0.1
+        self.rewards.feet_slide.weight = -0.1
         self.rewards.joint_pos_limits.weight = 0.0
 
         self.rewards.jump_peak_height.weight = 3.0
@@ -225,7 +245,7 @@ class UnitreeGo2PathJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.jump_takeoff_upward_velocity.params["phase_beta"] = 1.0
         self.rewards.jump_takeoff_upward_velocity.params["std"] = 1.0
 
-        self.rewards.jump_takeoff_tangent_speed.weight = 0.1
+        self.rewards.jump_takeoff_tangent_speed.weight = 2.0
         self.rewards.jump_takeoff_tangent_speed.params["amp_min"] = 0.03
         self.rewards.jump_takeoff_tangent_speed.params["phase_alpha"] = 2.0
         self.rewards.jump_takeoff_tangent_speed.params["phase_beta"] = 1.0

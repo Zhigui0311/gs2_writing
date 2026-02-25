@@ -78,6 +78,16 @@ class UnitreeGo2PathWalkRewardsCfg(RewardsCfg):
     joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=MISSING)
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=MISSING)
     joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=MISSING)
+    joint_deviation_l1_hip = RewTerm(
+        func=mdp.joint_deviation_l1,
+        weight=MISSING,
+        params={
+            "asset_cfg": SceneEntityCfg(
+                "robot",
+                joint_names=[".*_hip_.*"],
+            ),
+        },
+    )
     feet_air_time = RewTerm(
         func=mdp.path_feet_air_time,
         weight=MISSING,
@@ -183,6 +193,7 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_acc_l2.weight = -2.5e-7
         self.rewards.action_rate_l2.weight = -0.01
         self.rewards.joint_torques_l2.weight = -2.0e-4
+        self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.0 if USE_ROUGH_TERRAIN else 0.25
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
         self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06

@@ -76,7 +76,8 @@ class MySceneCfg(InteractiveSceneCfg):
 class CommandsCfg:
     """Command specifications for the MDP."""
 
-    waypoint_window = mdp.WaypointWindowCommandCfg(
+    waypoint_window = mdp.WaypointWindowRandomJumpCommandCfg(
+        class_type=mdp.WaypointWindowRandomJumpCommand,
         asset_name="robot",
         debug_vis=MISSING,
         num_waypoints=MISSING,

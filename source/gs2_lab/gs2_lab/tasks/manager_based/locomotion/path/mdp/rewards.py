@@ -18,10 +18,10 @@ from isaaclab.sensors import ContactSensor
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from .commands import WaypointWindowCommand
+    from .commands import WaypointWindowBaseCommand
 
 
-def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WaypointWindowCommand:
+def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WaypointWindowBaseCommand:
     """Get the path command term from the command manager."""
     return env.command_manager.get_term(command_name)
 
@@ -61,7 +61,7 @@ def track_path_z_abs_exp(env: ManagerBasedRLEnv, command_name: str, std: float) 
 
 
 def _select_primary_jump_event(
-    term: WaypointWindowCommand, amp_min: float = 0.03
+    term: WaypointWindowBaseCommand, amp_min: float = 0.03
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Select the active positive jump event that is closest to current path reference time."""
     if amp_min < 0.0:
@@ -141,7 +141,8 @@ def jump_peak_height_tracking_exp(
     peak_gate = _gaussian_phase_gate(term.path_time_ref, mu, sigma, center_offset_sigma=0.0, width_scale=phase_beta)
 
     asset = env.scene["robot"]
-    base_height_rel = asset.data.root_pos_w[:, 2] - term.path_base_height
+    base_z_now = term.get_reference_base_z_now(term.path_time_ref)
+    base_height_rel = asset.data.root_pos_w[:, 2] - base_z_now
     peak_height_error = base_height_rel - amp
     peak_height_tracking = torch.exp(-torch.square(peak_height_error / std))
     full_airborne = _full_airborne_mask(env, sensor_cfg=sensor_cfg, contact_force_threshold=contact_force_threshold)

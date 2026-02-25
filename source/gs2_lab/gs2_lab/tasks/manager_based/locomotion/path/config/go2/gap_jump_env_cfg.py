@@ -16,7 +16,12 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 import gs2_lab.tasks.manager_based.locomotion.path.mdp as mdp
-from gs2_lab.tasks.manager_based.locomotion.path.path_env_cfg import CurriculumCfg, LocomotionPathEnvCfg, RewardsCfg
+from gs2_lab.tasks.manager_based.locomotion.path.path_env_cfg import (
+    CommandsCfg as BaseCommandsCfg,
+    CurriculumCfg,
+    LocomotionPathEnvCfg,
+    RewardsCfg,
+)
 
 # Pre-defined robot config
 from isaaclab_assets.robots.unitree import UNITREE_GO2_CFG  # isort: skip
@@ -36,7 +41,7 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.4,
-            gap_width_range=(0.1, 0.45),
+            gap_width_range=(0.2, 0.35),
             platform_width=3.0,
         ),
     },
@@ -45,7 +50,7 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
 
 @configclass
 class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
-    """Minimal placeholder rewards focused on path tracking and regularization."""
+    """GapJump rewards aligned with walk task terms."""
 
     path_progress = RewTerm(
         func=mdp.path_progress_tanh,
@@ -67,7 +72,11 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
         weight=MISSING,
         params={"term_keys": "path_limit"},
     )
+
     flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=MISSING)
+    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=MISSING)
+    ang_vel_xy_l2 = RewTerm(func=mdp.ang_vel_xy_l2, weight=MISSING)
+    joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=MISSING)
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=MISSING)
     joint_torques_l2 = RewTerm(func=mdp.joint_torques_l2, weight=MISSING)
     joint_deviation_l1_hip = RewTerm(
@@ -76,10 +85,26 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
         params={
             "asset_cfg": SceneEntityCfg(
                 "robot",
-                joint_names=["FL_hip_joint", "FR_hip_joint", "RL_hip_joint", "RR_hip_joint"],
+                joint_names=[".*_hip_.*"],
             ),
         },
     )
+    feet_air_time = RewTerm(
+        func=mdp.path_feet_air_time,
+        weight=MISSING,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
+            "command_name": "waypoint_window",
+            "threshold": 0.5,
+            "ref_speed_min": 0.1,
+        },
+    )
+    path_stand_still_joint_deviation_l1 = RewTerm(
+        func=mdp.path_stand_still_joint_deviation_l1,
+        weight=MISSING,
+        params={"command_name": "waypoint_window", "ref_speed_max": MISSING},
+    )
+    joint_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=MISSING)
 
 
 @configclass
@@ -90,9 +115,42 @@ class UnitreeGo2PathGapJumpCurriculumCfg(CurriculumCfg):
 
 
 @configclass
+class UnitreeGo2PathGapJumpCommandsCfg(BaseCommandsCfg):
+    """GapJump-specific command configuration with explicit gap-adaptive term."""
+
+    waypoint_window = mdp.WaypointWindowGapAdaptiveCommandCfg(
+        class_type=mdp.WaypointWindowGapAdaptiveCommand,
+        asset_name="robot",
+        debug_vis=False,
+        num_waypoints=12,
+        path_dt=0.10,
+        waypoint_dt=0.20,
+        speed_scale_range=(1.0, 1.0),
+        resampling_time_range=(1e6, 1e6),
+        path_duration_s_range=(8.0, 8.0),
+        xy_speed_range_m_s=(0.2, 1.0),
+        xy_accel_max_m_s2=0.8,
+        yaw_rate_max_rad_s=1.2,
+        degenerate_eps=1.0e-4,
+        debug_path_points=32,
+        debug_vis_env_limit=32,
+        terrain_height_query_enabled=True,
+        terrain_nominal_clearance_range_m=(0.32, 0.34),
+        gap_min_width_m=0.10,
+        gap_event_time_margin_s=0.25,
+        gap_jump_amp_scale=0.70,
+        gap_jump_amp_bias_m=0.02,
+        gap_jump_amp_clamp_m=(0.08, 0.30),
+        gap_jump_sigma_scale=0.45,
+        gap_jump_sigma_clamp_s=(0.12, 0.35),
+    )
+
+
+@configclass
 class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
     """Go2 path-command GapJump environment."""
 
+    commands: UnitreeGo2PathGapJumpCommandsCfg = UnitreeGo2PathGapJumpCommandsCfg()
     rewards: UnitreeGo2PathGapJumpRewardsCfg = UnitreeGo2PathGapJumpRewardsCfg()
     curriculum: UnitreeGo2PathGapJumpCurriculumCfg = UnitreeGo2PathGapJumpCurriculumCfg()
 
@@ -125,45 +183,28 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
             self.scene.terrain.terrain_generator.curriculum = True
         self.sim.physics_material = self.scene.terrain.physics_material
 
-        # Commands: keep jump-style random single-event behavior for now.
-        self.commands.waypoint_window.debug_vis = False
-        self.commands.waypoint_window.num_waypoints = 12
-        self.commands.waypoint_window.path_dt = 0.10
-        self.commands.waypoint_window.waypoint_dt = 0.20
-        self.commands.waypoint_window.speed_scale_range = (1.0, 1.0)
-        self.commands.waypoint_window.resampling_time_range = (1e6, 1e6)
-        self.commands.waypoint_window.path_duration_s_range = (8.0, 8.0)
-
-        self.commands.waypoint_window.xy_speed_range_m_s = (0.2, 1.0)
-        self.commands.waypoint_window.xy_accel_max_m_s2 = 0.8
-        self.commands.waypoint_window.yaw_rate_max_rad_s = 1.2
-
-        self.commands.waypoint_window.path_base_height_range = (0.32, 0.34)
-        self.commands.waypoint_window.num_jumps = 1
-        self.commands.waypoint_window.num_dips = 0
-        self.commands.waypoint_window.jump_amplitude_range_m = (0.18, 0.25)
-        self.commands.waypoint_window.dip_amplitude_range_m = (0.05, 0.12)
-        self.commands.waypoint_window.event_sigma_s_range = (0.18, 0.20)
-        self.commands.waypoint_window.event_time_range_s = (1.5, 6.5)
-        self.commands.waypoint_window.degenerate_eps = 1.0e-4
-        self.commands.waypoint_window.debug_path_points = 32
-        self.commands.waypoint_window.debug_vis_env_limit = 32
-
-        # Rewards: minimal placeholder set.
+        # Rewards.
         self.rewards.path_progress.weight = 1.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.1
 
-        self.rewards.track_path_xy_exp.weight = 0.5
-        self.rewards.track_path_xy_exp.params["std"] = 0.15
+        self.rewards.track_path_xy_exp.weight = 1.0
+        self.rewards.track_path_xy_exp.params["std"] = 0.20
 
-        self.rewards.track_path_z_exp.weight = 0.5
-        self.rewards.track_path_z_exp.params["std"] = 0.15
+        self.rewards.track_path_z_exp.weight = 1.0
+        self.rewards.track_path_z_exp.params["std"] = 0.10
 
         self.rewards.path_limit_termination.weight = -50.0
         self.rewards.flat_orientation_l2.weight = -2.5
-        self.rewards.action_rate_l2.weight = -0.005
-        self.rewards.joint_torques_l2.weight = -1.0e-4
+        self.rewards.lin_vel_z_l2.weight = -2.0
+        self.rewards.ang_vel_xy_l2.weight = -0.05
+        self.rewards.joint_acc_l2.weight = -2.5e-7
+        self.rewards.action_rate_l2.weight = -0.01
+        self.rewards.joint_torques_l2.weight = -2.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
+        self.rewards.feet_air_time.weight = 0.25
+        self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
+        self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06
+        self.rewards.joint_pos_limits.weight = 0.0
 
         self.terminations.illegal_contact.params["sensor_cfg"].body_names = (
             "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"

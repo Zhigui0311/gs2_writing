@@ -42,7 +42,7 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.4,
-            gap_width_range=(0.0, 0.35),
+            gap_width_range=(0.0, 0.8),
             platform_width=3.0,
         ),
     },
@@ -183,11 +183,11 @@ class UnitreeGo2PathGapJumpCommandsCfg(BaseCommandsCfg):
         terrain_nominal_clearance_range_m=(0.32, 0.34),
         gap_min_width_m=0.0,
         gap_event_time_margin_s=0.25,
-        gap_jump_amp_scale=1.0,
-        gap_jump_amp_bias_m=0.05,
-        gap_jump_amp_clamp_m=(0.08, 0.30),
-        gap_jump_sigma_scale=1.0,
-        gap_jump_sigma_clamp_s=(0.12, 0.5),
+        gap_jump_amp_scale=0.45,
+        gap_jump_amp_bias_m=0.06,
+        gap_jump_amp_clamp_m=(0.10, 0.50),
+        gap_jump_sigma_scale=0.50,
+        gap_jump_sigma_clamp_s=(0.14, 0.70),
     )
 
 

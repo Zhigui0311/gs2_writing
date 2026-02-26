@@ -121,7 +121,7 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
             "asset_cfg": SceneEntityCfg("robot", body_names=".*_foot"),
             "terrain_prim_path": "/World/ground",
-            "edge_width_thresh": 0.05,
+            "edge_width_thresh": 0.10,
             "contact_force_threshold": 1.0,
             "ray_start_offset": 0.5,
         },
@@ -244,7 +244,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
 
         self.rewards.path_limit_termination.weight = -100.0
         self.rewards.illegal_contact_termination.weight = -50.0
-        self.rewards.flat_orientation_l2.weight = -2.5
+        self.rewards.flat_orientation_l2.weight = -5.0
         self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
         self.rewards.joint_acc_l2.weight = -1.0e-7
@@ -253,7 +253,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
         self.rewards.feet_edge_penalty.weight = -1.0
-        self.rewards.jump_flight_full_air.weight = 8.0
+        self.rewards.jump_flight_full_air.weight = 2.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
@@ -262,7 +262,8 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_pos_limits.weight = 0.0
 
         self.terminations.illegal_contact.params["sensor_cfg"].body_names = (
-            "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
+            # "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
+            "base|Head_upper|Head_lower"
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
         self.terminations.path_limit.params["max_xy_error"] = 0.8
@@ -282,6 +283,13 @@ class UnitreeGo2PathGapJumpEnvCfg_PLAY(UnitreeGo2PathGapJumpEnvCfg):
             self.scene.terrain.terrain_generator.num_rows = 5
             self.scene.terrain.terrain_generator.num_cols = 5
             self.scene.terrain.terrain_generator.curriculum = False
+            self.scene.terrain.terrain_generator.sub_terrains={
+                "ring_gap": terrain_gen.MeshGapTerrainCfg(
+                    proportion=1.0,
+                    gap_width_range=(0.2, 0.35),
+                    platform_width=3.0,
+                )
+            }
 
         self.observations.policy.enable_corruption = False
         self.commands.waypoint_window.debug_vis = False

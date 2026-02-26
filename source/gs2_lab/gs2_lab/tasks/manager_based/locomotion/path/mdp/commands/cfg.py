@@ -88,3 +88,24 @@ class WaypointWindowGapAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
     gap_jump_amp_clamp_m: tuple[float, float] = (0.08, 0.30)
     gap_jump_sigma_scale: float = 0.45
     gap_jump_sigma_clamp_s: tuple[float, float] = (0.12, 0.35)
+
+
+@configclass
+class WaypointWindowTerrainAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
+    """Terrain-adaptive waypoint command cfg for mixed terrains."""
+
+    class_type: type = MISSING
+
+    terrain_nominal_clearance_range_m: tuple[float, float] = (0.30, 0.36)
+    gap_min_width_m: float = 0.0
+    gap_event_time_margin_s: float = 0.25
+    gap_jump_amp_scale: float = 1.0
+    gap_jump_amp_bias_m: float = 0.05
+    gap_jump_amp_clamp_m: tuple[float, float] = (0.08, 0.30)
+    gap_jump_sigma_scale: float = 1.0
+    gap_jump_sigma_clamp_s: tuple[float, float] = (0.12, 0.5)
+
+    terrain_follow_smoothing_enabled: bool = True
+    terrain_follow_smoothing_passes: int = 2
+    terrain_follow_kernel: tuple[float, float, float] = (0.2, 0.6, 0.2)
+    terrain_follow_max_dz_per_step_m: float = 0.06

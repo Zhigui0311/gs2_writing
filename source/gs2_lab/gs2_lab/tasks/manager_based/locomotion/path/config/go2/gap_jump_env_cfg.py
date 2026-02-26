@@ -229,7 +229,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.sim.physics_material = self.scene.terrain.physics_material
 
         # Rewards.
-        self.rewards.path_progress.weight = 1.0
+        self.rewards.path_progress.weight = 8.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.1
 
         self.rewards.track_path_xy_exp.weight = 1.0
@@ -253,7 +253,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
         self.rewards.feet_edge_penalty.weight = -1.0
-        self.rewards.jump_flight_full_air.weight = 2.0
+        self.rewards.jump_flight_full_air.weight = 8.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
@@ -267,7 +267,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
         self.terminations.path_limit.params["max_xy_error"] = 0.8
-        self.terminations.path_limit.params["max_z_error"] = 0.2
+        self.terminations.path_limit.params["max_z_error"] = 0.25
 
 
 class UnitreeGo2PathGapJumpEnvCfg_PLAY(UnitreeGo2PathGapJumpEnvCfg):

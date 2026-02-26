@@ -10,6 +10,7 @@ from dataclasses import MISSING
 import isaaclab.sim as sim_utils
 import isaaclab.terrains as terrain_gen
 from isaaclab.managers import RewardTermCfg as RewTerm
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
@@ -41,7 +42,7 @@ GAP_JUMP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.4,
-            gap_width_range=(0.10, 0.35),
+            gap_width_range=(0.0, 0.35),
             platform_width=3.0,
         ),
     },
@@ -148,7 +149,14 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
 class UnitreeGo2PathGapJumpCurriculumCfg(CurriculumCfg):
     """GapJump curriculum placeholder."""
 
-    pass
+    gap_jump_terrain_levels = CurrTerm(
+        func=mdp.terrain_levels_path_progress,
+        params={
+            "command_name": "waypoint_window",
+            "progress_up_thresh": 0.8,
+            "progress_down_thresh": 0.5,
+        },
+    )
 
 
 @configclass
@@ -173,7 +181,7 @@ class UnitreeGo2PathGapJumpCommandsCfg(BaseCommandsCfg):
         debug_vis_env_limit=32,
         terrain_height_query_enabled=True,
         terrain_nominal_clearance_range_m=(0.32, 0.34),
-        gap_min_width_m=0.10,
+        gap_min_width_m=0.0,
         gap_event_time_margin_s=0.25,
         gap_jump_amp_scale=1.0,
         gap_jump_amp_bias_m=0.05,
@@ -201,7 +209,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
             prim_path="/World/ground",
             terrain_type="generator",
             terrain_generator=GAP_JUMP_MIXED_TERRAIN_CFG,
-            max_init_terrain_level=GAP_JUMP_MIXED_TERRAIN_CFG.num_rows - 1,
+            max_init_terrain_level=0,
             collision_group=-1,
             physics_material=sim_utils.RigidBodyMaterialCfg(
                 friction_combine_mode="multiply",

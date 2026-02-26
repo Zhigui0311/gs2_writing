@@ -85,3 +85,4 @@ tests/
 .ai/
 .github/
 .ruff_cache/
+.worktrees/

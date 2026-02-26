@@ -51,6 +51,11 @@ class UnitreeGo2PathGapJumpPPORunnerCfg(UnitreeGo2PathWalkPPORunnerCfg):
 
 
 @configclass
+class UnitreeGo2PathTerrainAdaptivePPORunnerCfg(UnitreeGo2PathWalkPPORunnerCfg):
+    experiment_name = "unitree_go2_path_terrain_adaptive"
+
+
+@configclass
 class UnitreeGo2PathWalkPPORunnerWithSymmetryCfg(UnitreeGo2PathWalkPPORunnerCfg):
     algorithm = RslRlPpoAlgorithmCfg(
         value_loss_coef=1.0,

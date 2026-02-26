@@ -8,17 +8,60 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
+import isaaclab.sim as sim_utils
 from isaaclab.envs import mdp
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
+from isaaclab.utils.warp import convert_to_warp_mesh, raycast_mesh
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
     from .commands import WaypointWindowBaseCommand
+
+
+_TERRAIN_WARP_MESH_CACHE: dict[str, Any] = {}
+
+
+def _get_or_create_terrain_warp_mesh(terrain_prim_path: str, device: str):
+    if terrain_prim_path in _TERRAIN_WARP_MESH_CACHE:
+        return _TERRAIN_WARP_MESH_CACHE[terrain_prim_path]
+
+    mesh_prim = sim_utils.get_first_matching_child_prim(
+        terrain_prim_path, lambda prim: prim.GetTypeName() == "Plane"
+    )
+    if mesh_prim is None:
+        mesh_prim = sim_utils.get_first_matching_child_prim(
+            terrain_prim_path, lambda prim: prim.GetTypeName() == "Mesh"
+        )
+        if mesh_prim is None or not mesh_prim.IsValid():
+            raise RuntimeError(
+                "Failed to find a valid Plane/Mesh prim for terrain raycast under "
+                f"'{terrain_prim_path}'."
+            )
+
+        import numpy as np
+        import omni
+        from pxr import UsdGeom
+
+        mesh_prim_geom = UsdGeom.Mesh(mesh_prim)
+        points = np.asarray(mesh_prim_geom.GetPointsAttr().Get())
+        transform_matrix = np.array(omni.usd.get_world_transform_matrix(mesh_prim_geom)).T
+        points = np.matmul(points, transform_matrix[:3, :3].T)
+        points += transform_matrix[:3, 3]
+        indices = np.asarray(mesh_prim_geom.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        warp_mesh = convert_to_warp_mesh(points, indices, device=device)
+    else:
+        from isaaclab.terrains.trimesh.utils import make_plane
+
+        mesh = make_plane(size=(2.0e6, 2.0e6), height=0.0, center_zero=True)
+        warp_mesh = convert_to_warp_mesh(mesh.vertices, mesh.faces, device=device)
+
+    _TERRAIN_WARP_MESH_CACHE[terrain_prim_path] = warp_mesh
+    return warp_mesh
 
 
 def _get_path_term(env: ManagerBasedRLEnv, command_name: str) -> WaypointWindowBaseCommand:
@@ -443,3 +486,63 @@ def path_stand_still_joint_deviation_l1(
 
     stand_still_mask = ref_speed < ref_speed_max
     return mdp.joint_deviation_l1(env, asset_cfg) * stand_still_mask.to(dtype=term.progress_delta.dtype)
+
+
+def feet_edge_penalty(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    terrain_prim_path: str = "/World/ground",
+    edge_width_thresh: float = 0.05,
+    contact_force_threshold: float = 1.0,
+    ray_start_offset: float = 0.5,
+) -> torch.Tensor:
+    """Penalize feet that are on the edge of terrain gaps using ray-casting."""
+    if edge_width_thresh <= 0.0:
+        raise ValueError(f"Expected edge_width_thresh > 0.0, got {edge_width_thresh}.")
+    if contact_force_threshold < 0.0:
+        raise ValueError(f"Expected contact_force_threshold >= 0.0, got {contact_force_threshold}.")
+    if ray_start_offset <= 0.0:
+        raise ValueError(f"Expected ray_start_offset > 0.0, got {ray_start_offset}.")
+
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    contact_forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :]
+    in_contact = torch.linalg.norm(contact_forces, dim=-1).max(dim=1)[0] > contact_force_threshold
+
+    asset = env.scene[asset_cfg.name]
+    foot_pos_w = asset.data.body_pos_w[:, asset_cfg.body_ids, :]
+    device = foot_pos_w.device
+    dtype = foot_pos_w.dtype
+
+    offsets = torch.tensor(
+        [
+            [edge_width_thresh, 0.0, 0.0],
+            [-edge_width_thresh, 0.0, 0.0],
+            [0.0, edge_width_thresh, 0.0],
+            [0.0, -edge_width_thresh, 0.0],
+            [edge_width_thresh, edge_width_thresh, 0.0],
+            [edge_width_thresh, -edge_width_thresh, 0.0],
+            [-edge_width_thresh, edge_width_thresh, 0.0],
+            [-edge_width_thresh, -edge_width_thresh, 0.0],
+        ],
+        device=device,
+        dtype=dtype,
+    )
+    center_pos = foot_pos_w.unsqueeze(2)
+    ring_pos = center_pos + offsets.view(1, 1, -1, 3)
+    sample_pos = torch.cat([center_pos, ring_pos], dim=2)
+
+    ray_starts = sample_pos.clone()
+    ray_starts[..., 2] += ray_start_offset
+    ray_dirs = torch.zeros_like(ray_starts)
+    ray_dirs[..., 2] = -1.0
+
+    terrain_mesh = _get_or_create_terrain_warp_mesh(terrain_prim_path, device=str(device))
+    ray_hits = raycast_mesh(ray_starts, ray_dirs, mesh=terrain_mesh, max_dist=ray_start_offset + 5.0)[0]
+    hit_mask = torch.isfinite(ray_hits[..., 2])
+    hit_center = hit_mask[..., 0]
+    hit_ring = hit_mask[..., 1:]
+    edge_mask = hit_center & (~hit_ring).any(dim=-1)
+
+    edge_contact = edge_mask & in_contact
+    return torch.sum(edge_contact, dim=1).to(dtype)

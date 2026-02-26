@@ -109,3 +109,16 @@ class WaypointWindowTerrainAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
     terrain_follow_smoothing_passes: int = 2
     terrain_follow_kernel: tuple[float, float, float] = (0.2, 0.6, 0.2)
     terrain_follow_max_dz_per_step_m: float = 0.06
+
+    def __post_init__(self):
+        super().__post_init__()
+        if len(self.terrain_follow_kernel) != 3:
+            raise ValueError("terrain_follow_kernel must have length 3")
+        if any(value < 0.0 for value in self.terrain_follow_kernel):
+            raise ValueError("terrain_follow_kernel must be non-negative")
+        if sum(self.terrain_follow_kernel) <= 0.0:
+            raise ValueError("terrain_follow_kernel sum must be > 0")
+        if self.terrain_follow_smoothing_passes < 0:
+            raise ValueError("terrain_follow_smoothing_passes must be >= 0")
+        if self.terrain_follow_max_dz_per_step_m <= 0.0:
+            raise ValueError("terrain_follow_max_dz_per_step_m must be > 0")

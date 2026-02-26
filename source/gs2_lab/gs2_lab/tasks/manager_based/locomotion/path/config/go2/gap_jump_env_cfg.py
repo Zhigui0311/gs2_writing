@@ -113,6 +113,18 @@ class UnitreeGo2PathGapJumpRewardsCfg(RewardsCfg):
             "ref_speed_min": 0.1,
         },
     )
+    feet_edge_penalty = RewTerm(
+        func=mdp.feet_edge_penalty,
+        weight=MISSING,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*_foot"),
+            "terrain_prim_path": "/World/ground",
+            "edge_width_thresh": 0.05,
+            "contact_force_threshold": 1.0,
+            "ray_start_offset": 0.5,
+        },
+    )
     jump_flight_full_air = RewTerm(
         func=mdp.jump_flight_full_air,
         weight=MISSING,
@@ -166,8 +178,8 @@ class UnitreeGo2PathGapJumpCommandsCfg(BaseCommandsCfg):
         gap_jump_amp_scale=1.0,
         gap_jump_amp_bias_m=0.05,
         gap_jump_amp_clamp_m=(0.08, 0.30),
-        gap_jump_sigma_scale=0.45,
-        gap_jump_sigma_clamp_s=(0.12, 0.35),
+        gap_jump_sigma_scale=1.0,
+        gap_jump_sigma_clamp_s=(0.12, 0.5),
     )
 
 
@@ -222,7 +234,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_heading_exp.params["std"] = 0.45
         self.rewards.track_path_heading_exp.params["degenerate_neutral"] = True
 
-        self.rewards.path_limit_termination.weight = -20.0
+        self.rewards.path_limit_termination.weight = -100.0
         self.rewards.illegal_contact_termination.weight = -50.0
         self.rewards.flat_orientation_l2.weight = -2.5
         self.rewards.lin_vel_z_l2.weight = -0.0
@@ -232,6 +244,7 @@ class UnitreeGo2PathGapJumpEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_torques_l2.weight = -1.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
+        self.rewards.feet_edge_penalty.weight = -1.0
         self.rewards.jump_flight_full_air.weight = 8.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
@@ -282,3 +295,6 @@ class UnitreeGo2PathGapJumpEnvCfg_DEBUG(UnitreeGo2PathGapJumpEnvCfg):
 
         self.observations.policy.enable_corruption = False
         self.commands.waypoint_window.debug_vis = True
+
+        self.terminations.path_limit.params["max_xy_error"] = 10.0
+        self.terminations.path_limit.params["max_z_error"] = 0.9

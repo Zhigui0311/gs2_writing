@@ -33,26 +33,26 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
     border_width=20.0,
     num_rows=10,
     num_cols=20,
-    horizontal_scale=0.025,
+    horizontal_scale=0.1,
     vertical_scale=0.005,
-    slope_threshold=None,
+    slope_threshold=0.75,
     use_cache=False,
     curriculum=True,
     sub_terrains={
-        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.30),
+        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.2),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
-            proportion=0.14,
+            proportion=0.2,
             gap_width_range=(0.0, 0.35),
             platform_width=3.0,
         ),
         "box": terrain_gen.MeshBoxTerrainCfg(
-            proportion=0.14,
+            proportion=0.2,
             box_height_range=(0.05, 0.2),
-            platform_width=1.5,
+            platform_width=3.0,
             double_box=False,
         ),
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-            proportion=0.14,
+            proportion=0.1,
             step_height_range=(0.05, 0.23),
             step_width=0.3,
             platform_width=3.0,
@@ -60,7 +60,7 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
             holes=False,
         ),
         "inverted_pyramid_stairs": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-            proportion=0.14,
+            proportion=0.1,
             step_height_range=(0.05, 0.23),
             step_width=0.3,
             platform_width=3.0,
@@ -68,11 +68,16 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
             holes=False,
         ),
         "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
-            proportion=0.14,
+            proportion=0.1,
             slope_range=(0.0, 0.4),
             platform_width=2.0,
             border_width=0.25,
         ),
+        "pit": terrain_gen.MeshPitTerrainCfg(
+            proportion=0.2,
+            pit_depth_range=(0.4, 0.4),
+            platform_width=3.0,
+        )
     },
 )
 
@@ -218,8 +223,8 @@ class UnitreeGo2PathTerrainAdaptiveCommandsCfg(BaseCommandsCfg):
         gap_jump_sigma_clamp_s=(0.12, 0.5),
         terrain_follow_smoothing_enabled=True,
         terrain_follow_smoothing_passes=2,
-        terrain_follow_kernel=(0.2, 0.6, 0.2),
-        terrain_follow_max_dz_per_step_m=0.06,
+        terrain_follow_kernel=(0.15, 0.7, 0.15),
+        terrain_follow_max_dz_per_step_m=0.10,
     )
 
 

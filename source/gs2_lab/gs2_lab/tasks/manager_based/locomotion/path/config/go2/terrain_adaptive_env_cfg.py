@@ -39,20 +39,20 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
     use_cache=False,
     curriculum=True,
     sub_terrains={
-        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.2),
+        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.4),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
-            proportion=0.2,
+            proportion=0.0,
             gap_width_range=(0.0, 0.35),
             platform_width=3.0,
         ),
         "box": terrain_gen.MeshBoxTerrainCfg(
-            proportion=0.2,
+            proportion=0.0,
             box_height_range=(0.05, 0.2),
             platform_width=3.0,
             double_box=False,
         ),
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-            proportion=0.1,
+            proportion=0.2,
             step_height_range=(0.05, 0.23),
             step_width=0.3,
             platform_width=3.0,
@@ -60,7 +60,7 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
             holes=False,
         ),
         "inverted_pyramid_stairs": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-            proportion=0.1,
+            proportion=0.2,
             step_height_range=(0.05, 0.23),
             step_width=0.3,
             platform_width=3.0,
@@ -68,13 +68,13 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
             holes=False,
         ),
         "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
-            proportion=0.1,
+            proportion=0.2,
             slope_range=(0.0, 0.4),
             platform_width=2.0,
             border_width=0.25,
         ),
         "pit": terrain_gen.MeshPitTerrainCfg(
-            proportion=0.2,
+            proportion=0.0,
             pit_depth_range=(0.4, 0.4),
             platform_width=3.0,
         )
@@ -288,8 +288,8 @@ class UnitreeGo2PathTerrainAdaptiveEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_torques_l2.weight = -1.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
-        self.rewards.feet_edge_penalty.weight = -1.0
-        self.rewards.jump_flight_full_air.weight = 8.0
+        self.rewards.feet_edge_penalty.weight = -0.0
+        self.rewards.jump_flight_full_air.weight = 0.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
@@ -298,7 +298,7 @@ class UnitreeGo2PathTerrainAdaptiveEnvCfg(LocomotionPathEnvCfg):
         self.rewards.joint_pos_limits.weight = 0.0
 
         self.terminations.illegal_contact.params["sensor_cfg"].body_names = (
-            "base|.*_hip|.*_thigh|.*_calf|Head_upper|Head_lower"
+            "base|Head_upper|Head_lower"
         )
         self.terminations.illegal_contact.params["threshold"] = 1.0
         self.terminations.path_limit.params["max_xy_error"] = 1.2

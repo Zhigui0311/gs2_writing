@@ -104,6 +104,15 @@ class WaypointWindowTerrainAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
     gap_jump_amp_clamp_m: tuple[float, float] = (0.08, 0.30)
     gap_jump_sigma_scale: float = 1.0
     gap_jump_sigma_clamp_s: tuple[float, float] = (0.12, 0.5)
+    ring_event_enabled: bool = True
+    ring_detect_height_min_m: float = 0.03
+    ring_detect_width_range_m: tuple[float, float] = (0.05, 0.60)
+    ring_return_tol_m: float = 0.02
+    ring_jump_amp_scale: float = 1.0
+    ring_jump_amp_bias_m: float = 0.02
+    ring_jump_amp_clamp_m: tuple[float, float] = (0.06, 0.25)
+    ring_jump_sigma_scale: float = 1.0
+    ring_jump_sigma_clamp_s: tuple[float, float] = (0.10, 0.40)
 
     terrain_follow_smoothing_enabled: bool = True
     terrain_follow_smoothing_passes: int = 2
@@ -122,3 +131,22 @@ class WaypointWindowTerrainAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
             raise ValueError("terrain_follow_smoothing_passes must be >= 0")
         if self.terrain_follow_max_dz_per_step_m <= 0.0:
             raise ValueError("terrain_follow_max_dz_per_step_m must be > 0")
+        if self.ring_detect_height_min_m < 0.0:
+            raise ValueError("ring_detect_height_min_m must be >= 0")
+        ring_width_min, ring_width_max = self.ring_detect_width_range_m
+        if ring_width_min < 0.0 or ring_width_min > ring_width_max:
+            raise ValueError("ring_detect_width_range_m must satisfy 0 <= min <= max")
+        if self.ring_return_tol_m < 0.0:
+            raise ValueError("ring_return_tol_m must be >= 0")
+        if self.ring_jump_amp_scale < 0.0:
+            raise ValueError("ring_jump_amp_scale must be >= 0")
+        if self.ring_jump_amp_bias_m < 0.0:
+            raise ValueError("ring_jump_amp_bias_m must be >= 0")
+        ring_amp_min, ring_amp_max = self.ring_jump_amp_clamp_m
+        if ring_amp_min < 0.0 or ring_amp_min > ring_amp_max:
+            raise ValueError("ring_jump_amp_clamp_m must satisfy 0 <= min <= max")
+        if self.ring_jump_sigma_scale <= 0.0:
+            raise ValueError("ring_jump_sigma_scale must be > 0")
+        ring_sigma_min, ring_sigma_max = self.ring_jump_sigma_clamp_s
+        if ring_sigma_min <= 0.0 or ring_sigma_min > ring_sigma_max:
+            raise ValueError("ring_jump_sigma_clamp_s must satisfy 0 < min <= max")

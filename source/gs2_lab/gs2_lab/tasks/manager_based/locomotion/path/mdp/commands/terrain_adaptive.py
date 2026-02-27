@@ -97,6 +97,91 @@ def _apply_single_gap_event(
     return amp, mu_t, sigma_t, active, has_gap, valid_gap, gap_width
 
 
+def _detect_single_ring_event_from_height(
+    terrain_z: torch.Tensor,
+    terrain_z_trend: torch.Tensor,
+    terrain_hit_mask: torch.Tensor,
+    valid_vertices: torch.Tensor,
+    end_index: torch.Tensor,
+    path_arc_s: torch.Tensor,
+    path_end_time: torch.Tensor,
+    cfg: WaypointWindowTerrainAdaptiveCommandCfg,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+]:
+    """Detect first ring-like bump segment from terrain height residual and build one jump event."""
+    num_envs = terrain_z.shape[0]
+    amp = torch.zeros(num_envs, 1, device=terrain_z.device)
+    mu_t = torch.zeros(num_envs, 1, device=terrain_z.device)
+    sigma_t = torch.ones(num_envs, 1, device=terrain_z.device)
+    active = torch.zeros(num_envs, 1, dtype=torch.bool, device=terrain_z.device)
+    ring_segment_mask = torch.zeros_like(valid_vertices, dtype=torch.bool)
+
+    if not cfg.ring_event_enabled:
+        ring_detected = torch.zeros(num_envs, dtype=torch.bool, device=terrain_z.device)
+        ring_valid = torch.zeros(num_envs, dtype=torch.bool, device=terrain_z.device)
+        ring_width = torch.zeros(num_envs, device=terrain_z.device)
+        return amp, mu_t, sigma_t, active, ring_detected, ring_valid, ring_width, ring_segment_mask
+
+    k_max = terrain_z.shape[1]
+    vertex_ids = torch.arange(k_max, device=terrain_z.device).unsqueeze(0).expand(num_envs, -1)
+    hit_valid_mask = terrain_hit_mask & valid_vertices
+    z_residual = torch.where(hit_valid_mask, terrain_z - terrain_z_trend, torch.zeros_like(terrain_z))
+    ring_candidate_mask = hit_valid_mask & (z_residual >= cfg.ring_detect_height_min_m)
+    ring_detected = torch.any(ring_candidate_mask, dim=1)
+
+    start_idx = torch.argmax(ring_candidate_mask.to(torch.long), dim=1)
+    start_idx = torch.where(ring_detected, start_idx, end_index)
+
+    end_candidate_mask = (~ring_candidate_mask) & hit_valid_mask & (vertex_ids > start_idx.unsqueeze(1))
+    has_end = torch.any(end_candidate_mask, dim=1)
+    end_idx = torch.argmax(end_candidate_mask.to(torch.long), dim=1)
+    end_idx = torch.where(has_end, end_idx, end_index)
+
+    ring_s_start = torch.gather(path_arc_s, 1, start_idx.unsqueeze(1)).squeeze(1)
+    ring_s_end = torch.gather(path_arc_s, 1, end_idx.unsqueeze(1)).squeeze(1)
+    ring_width = torch.clamp_min(ring_s_end - ring_s_start, 0.0)
+    width_ok = (ring_width >= cfg.ring_detect_width_range_m[0]) & (ring_width <= cfg.ring_detect_width_range_m[1])
+
+    residual_end = torch.gather(torch.abs(z_residual), 1, end_idx.unsqueeze(1)).squeeze(1)
+    return_ok = has_end & (residual_end <= cfg.ring_return_tol_m)
+    ring_valid = ring_detected & width_ok & return_ok
+
+    segment_mask = hit_valid_mask & (vertex_ids >= start_idx.unsqueeze(1)) & (vertex_ids < end_idx.unsqueeze(1))
+    ring_segment_mask = segment_mask & ring_valid.unsqueeze(1)
+
+    mu = 0.5 * (start_idx.to(torch.float) + end_idx.to(torch.float)) * cfg.path_dt
+    margin = torch.full_like(mu, cfg.gap_event_time_margin_s)
+    mu_lower = torch.minimum(margin, path_end_time)
+    mu_upper = torch.maximum(path_end_time - cfg.gap_event_time_margin_s, mu_lower)
+    mu = torch.minimum(torch.maximum(mu, mu_lower), mu_upper)
+    mu_default = torch.clamp(path_end_time * 0.5, min=0.0)
+    mu = torch.where(ring_valid, mu, mu_default)
+
+    amp_raw = cfg.ring_jump_amp_scale * ring_width + cfg.ring_jump_amp_bias_m
+    amp_slot = torch.clamp(amp_raw, min=cfg.ring_jump_amp_clamp_m[0], max=cfg.ring_jump_amp_clamp_m[1])
+    amp_slot = torch.where(ring_valid, amp_slot, torch.zeros_like(amp_slot))
+
+    ring_dt = torch.clamp_min(end_idx.to(torch.float) - start_idx.to(torch.float), 0.0) * cfg.path_dt
+    sigma_raw = cfg.ring_jump_sigma_scale * ring_dt
+    sigma_slot = torch.clamp(sigma_raw, min=cfg.ring_jump_sigma_clamp_s[0], max=cfg.ring_jump_sigma_clamp_s[1])
+    sigma_default = torch.full_like(sigma_slot, cfg.ring_jump_sigma_clamp_s[0])
+    sigma_slot = torch.where(ring_valid, sigma_slot, sigma_default)
+
+    amp[:, 0] = amp_slot
+    mu_t[:, 0] = mu
+    sigma_t[:, 0] = sigma_slot
+    active[:, 0] = ring_valid
+    return amp, mu_t, sigma_t, active, ring_detected, ring_valid, ring_width, ring_segment_mask
+
+
 class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
     """Waypoint command for mixed terrain-follow and gap jump events."""
 
@@ -134,27 +219,20 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
         z_raw = terrain_z + terrain_nominal_clearance.unsqueeze(1)
 
         if self.cfg.terrain_follow_smoothing_enabled:
-            z_base = _smooth_and_limit(
+            z_base_follow = _smooth_and_limit(
                 z_raw,
                 kernel=self.cfg.terrain_follow_kernel,
                 passes=self.cfg.terrain_follow_smoothing_passes,
                 max_dz=self.cfg.terrain_follow_max_dz_per_step_m,
             )
         else:
-            z_base = z_raw.clone()
-
-        end_z = torch.gather(z_base, 1, end_index.unsqueeze(1))
-        z_base = torch.where(valid_vertices, z_base, end_z)
-
-        abs_delta = torch.abs(z_raw - z_base)
-        valid_count = torch.clamp_min(valid_vertices.sum(dim=1).to(torch.float), 1.0)
-        smooth_delta_mean = (abs_delta * valid_vertices.to(abs_delta.dtype)).sum(dim=1) / valid_count
+            z_base_follow = z_raw.clone()
 
         (
-            event_amp,
-            event_mu_t,
-            event_sigma_t,
-            event_active_mask,
+            gap_event_amp,
+            gap_event_mu_t,
+            gap_event_sigma_t,
+            gap_event_active_mask,
             gap_detected,
             gap_jump_active,
             gap_width,
@@ -167,6 +245,52 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
             cfg=self.cfg,
         )
 
+        ring_trend_passes = max(1, self.cfg.terrain_follow_smoothing_passes + 1)
+        ring_terrain_trend = _smooth_and_limit(
+            terrain_z,
+            kernel=self.cfg.terrain_follow_kernel,
+            passes=ring_trend_passes,
+            max_dz=self.cfg.terrain_follow_max_dz_per_step_m,
+        )
+        (
+            ring_event_amp,
+            ring_event_mu_t,
+            ring_event_sigma_t,
+            ring_event_active_mask,
+            ring_detected,
+            ring_jump_active,
+            ring_width,
+            ring_segment_mask,
+        ) = _detect_single_ring_event_from_height(
+            terrain_z=terrain_z,
+            terrain_z_trend=ring_terrain_trend,
+            terrain_hit_mask=terrain_hit_mask,
+            valid_vertices=valid_vertices,
+            end_index=end_index,
+            path_arc_s=path_arc_s_xy,
+            path_end_time=end_time,
+            cfg=self.cfg,
+        )
+
+        use_gap_event = gap_jump_active
+        use_ring_event = (~use_gap_event) & ring_jump_active
+
+        event_amp = torch.where(use_gap_event.unsqueeze(1), gap_event_amp, ring_event_amp)
+        event_mu_t = torch.where(use_gap_event.unsqueeze(1), gap_event_mu_t, ring_event_mu_t)
+        event_sigma_t = torch.where(use_gap_event.unsqueeze(1), gap_event_sigma_t, ring_event_sigma_t)
+        event_active_mask = torch.where(use_gap_event.unsqueeze(1), gap_event_active_mask, ring_event_active_mask)
+
+        z_ring_base = ring_terrain_trend + terrain_nominal_clearance.unsqueeze(1)
+        ring_segment_mask = ring_segment_mask & use_ring_event.unsqueeze(1)
+        z_base = torch.where(ring_segment_mask, z_ring_base, z_base_follow)
+
+        end_z = torch.gather(z_base, 1, end_index.unsqueeze(1))
+        z_base = torch.where(valid_vertices, z_base, end_z)
+
+        abs_delta = torch.abs(z_raw - z_base)
+        valid_count = torch.clamp_min(valid_vertices.sum(dim=1).to(torch.float), 1.0)
+        smooth_delta_mean = (abs_delta * valid_vertices.to(abs_delta.dtype)).sum(dim=1) / valid_count
+
         return (
             z_base,
             event_amp,
@@ -178,6 +302,9 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
                 "gap_detected_ratio": gap_detected.to(torch.float),
                 "gap_jump_active_ratio": gap_jump_active.to(torch.float),
                 "gap_width_mean_m": torch.where(gap_jump_active, gap_width, torch.zeros_like(gap_width)),
+                "ring_detected_ratio": ring_detected.to(torch.float),
+                "ring_jump_active_ratio": use_ring_event.to(torch.float),
+                "ring_width_mean_m": torch.where(use_ring_event, ring_width, torch.zeros_like(ring_width)),
                 "terrain_follow_smooth_delta_mean_m": smooth_delta_mean,
             },
         )
@@ -187,11 +314,17 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
         self.gap_detected_ratio = torch.zeros(self.num_envs, device=self.device)
         self.gap_jump_active_ratio = torch.zeros(self.num_envs, device=self.device)
         self.gap_width_mean_m = torch.zeros(self.num_envs, device=self.device)
+        self.ring_detected_ratio = torch.zeros(self.num_envs, device=self.device)
+        self.ring_jump_active_ratio = torch.zeros(self.num_envs, device=self.device)
+        self.ring_width_mean_m = torch.zeros(self.num_envs, device=self.device)
         self.terrain_follow_smooth_delta_mean_m = torch.zeros(self.num_envs, device=self.device)
 
         self.metrics["gap_detected_ratio"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["gap_jump_active_ratio"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["gap_width_mean_m"] = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["ring_detected_ratio"] = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["ring_jump_active_ratio"] = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["ring_width_mean_m"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["terrain_follow_smooth_delta_mean_m"] = torch.zeros(self.num_envs, device=self.device)
 
     def _commit_strategy_state(self, env_ids_tensor: torch.Tensor, strategy_state: dict[str, torch.Tensor]):
@@ -199,16 +332,25 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
         self.gap_detected_ratio[env_ids_tensor] = strategy_state["gap_detected_ratio"]
         self.gap_jump_active_ratio[env_ids_tensor] = strategy_state["gap_jump_active_ratio"]
         self.gap_width_mean_m[env_ids_tensor] = strategy_state["gap_width_mean_m"]
+        self.ring_detected_ratio[env_ids_tensor] = strategy_state["ring_detected_ratio"]
+        self.ring_jump_active_ratio[env_ids_tensor] = strategy_state["ring_jump_active_ratio"]
+        self.ring_width_mean_m[env_ids_tensor] = strategy_state["ring_width_mean_m"]
         self.terrain_follow_smooth_delta_mean_m[env_ids_tensor] = strategy_state["terrain_follow_smooth_delta_mean_m"]
 
     def _update_strategy_metrics(self):
         self.metrics["gap_detected_ratio"] += self.gap_detected_ratio
         self.metrics["gap_jump_active_ratio"] += self.gap_jump_active_ratio
         self.metrics["gap_width_mean_m"] += self.gap_width_mean_m
+        self.metrics["ring_detected_ratio"] += self.ring_detected_ratio
+        self.metrics["ring_jump_active_ratio"] += self.ring_jump_active_ratio
+        self.metrics["ring_width_mean_m"] += self.ring_width_mean_m
         self.metrics["terrain_follow_smooth_delta_mean_m"] += self.terrain_follow_smooth_delta_mean_m
         self.gap_detected_ratio.zero_()
         self.gap_jump_active_ratio.zero_()
         self.gap_width_mean_m.zero_()
+        self.ring_detected_ratio.zero_()
+        self.ring_jump_active_ratio.zero_()
+        self.ring_width_mean_m.zero_()
         self.terrain_follow_smooth_delta_mean_m.zero_()
 
     def _append_strategy_finite_mask(self, finite_env_mask: torch.Tensor) -> torch.Tensor:
@@ -216,6 +358,9 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
         finite_env_mask &= torch.isfinite(self.gap_detected_ratio)
         finite_env_mask &= torch.isfinite(self.gap_jump_active_ratio)
         finite_env_mask &= torch.isfinite(self.gap_width_mean_m)
+        finite_env_mask &= torch.isfinite(self.ring_detected_ratio)
+        finite_env_mask &= torch.isfinite(self.ring_jump_active_ratio)
+        finite_env_mask &= torch.isfinite(self.ring_width_mean_m)
         finite_env_mask &= torch.isfinite(self.terrain_follow_smooth_delta_mean_m)
         return finite_env_mask
 
@@ -311,6 +456,34 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
             raise ValueError(
                 "Expected gap_jump_sigma_clamp_s to satisfy 0 < min <= max, got "
                 f"{self.cfg.gap_jump_sigma_clamp_s}."
+            )
+        if self.cfg.ring_detect_height_min_m < 0.0:
+            raise ValueError(f"Expected ring_detect_height_min_m >= 0.0, got {self.cfg.ring_detect_height_min_m}.")
+        ring_width_min, ring_width_max = self.cfg.ring_detect_width_range_m
+        if ring_width_min < 0.0 or ring_width_min > ring_width_max:
+            raise ValueError(
+                "Expected ring_detect_width_range_m to satisfy 0 <= min <= max, got "
+                f"{self.cfg.ring_detect_width_range_m}."
+            )
+        if self.cfg.ring_return_tol_m < 0.0:
+            raise ValueError(f"Expected ring_return_tol_m >= 0.0, got {self.cfg.ring_return_tol_m}.")
+        if self.cfg.ring_jump_amp_scale < 0.0:
+            raise ValueError(f"Expected ring_jump_amp_scale >= 0.0, got {self.cfg.ring_jump_amp_scale}.")
+        if self.cfg.ring_jump_amp_bias_m < 0.0:
+            raise ValueError(f"Expected ring_jump_amp_bias_m >= 0.0, got {self.cfg.ring_jump_amp_bias_m}.")
+        ring_amp_min, ring_amp_max = self.cfg.ring_jump_amp_clamp_m
+        if ring_amp_min < 0.0 or ring_amp_min > ring_amp_max:
+            raise ValueError(
+                "Expected ring_jump_amp_clamp_m to satisfy 0 <= min <= max, got "
+                f"{self.cfg.ring_jump_amp_clamp_m}."
+            )
+        if self.cfg.ring_jump_sigma_scale <= 0.0:
+            raise ValueError(f"Expected ring_jump_sigma_scale > 0.0, got {self.cfg.ring_jump_sigma_scale}.")
+        ring_sigma_min, ring_sigma_max = self.cfg.ring_jump_sigma_clamp_s
+        if ring_sigma_min <= 0.0 or ring_sigma_min > ring_sigma_max:
+            raise ValueError(
+                "Expected ring_jump_sigma_clamp_s to satisfy 0 < min <= max, got "
+                f"{self.cfg.ring_jump_sigma_clamp_s}."
             )
 
         if not self.cfg.terrain_height_query_enabled:

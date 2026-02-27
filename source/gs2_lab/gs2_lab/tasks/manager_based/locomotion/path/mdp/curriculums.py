@@ -44,7 +44,7 @@ def terrain_levels_path_progress(
         return torch.mean(terrain.terrain_levels.float())
 
     progress_sum = command.metrics["progress_delta"][env_ids_tensor]
-    path_total_s = command.path_total_s[env_ids_tensor]
+    path_total_s = command.path_total_s_xy[env_ids_tensor]
 
     eps = 1.0e-6
     denom = torch.clamp_min(path_total_s, eps)

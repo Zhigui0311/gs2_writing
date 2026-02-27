@@ -27,6 +27,9 @@ class WaypointWindowBaseCommand(CommandTerm):
     """Time-playback waypoint-window command implementation (Phase B)."""
 
     cfg: WaypointWindowBaseCommandCfg
+    _PROGRESS_BACKWARD_WINDOW_M: float = 0.25
+    _PROGRESS_FORWARD_WINDOW_M: float = 1.20
+    _MAX_STEP_PROGRESS_M: float = 0.15
 
     def __init__(self, cfg: WaypointWindowBaseCommandCfg, env: ManagerBasedRLEnv):
         self._line_draw = None
@@ -71,12 +74,14 @@ class WaypointWindowBaseCommand(CommandTerm):
         self.terrain_hit_mask = torch.zeros(self.num_envs, self._k_max, dtype=torch.bool, device=self.device)
         self.path_points_w = torch.zeros(self.num_envs, self._k_max, 3, device=self.device)
         self.path_arc_s = torch.zeros(self.num_envs, self._k_max, device=self.device)
+        self.path_arc_s_xy = torch.zeros(self.num_envs, self._k_max, device=self.device)
         self.path_valid_mask = torch.zeros(self.num_envs, self._k_max, dtype=torch.bool, device=self.device)
 
         self.path_time_ref = torch.zeros(self.num_envs, device=self.device)
         self.path_duration = torch.zeros(self.num_envs, device=self.device)
         self.path_end_time = torch.zeros(self.num_envs, device=self.device)
         self.path_total_s = torch.zeros(self.num_envs, device=self.device)
+        self.path_total_s_xy = torch.zeros(self.num_envs, device=self.device)
         self.path_vertex_count = torch.full((self.num_envs,), 2, dtype=torch.long, device=self.device)
         self.just_resampled_mask = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
 
@@ -88,6 +93,7 @@ class WaypointWindowBaseCommand(CommandTerm):
         self.event_active_mask = torch.zeros(self.num_envs, max_events, dtype=torch.bool, device=self.device)
 
         self.progress_delta = torch.zeros(self.num_envs, device=self.device)
+        self.progress_s_xy_prev = torch.zeros(self.num_envs, device=self.device)
         self.e_xy = torch.zeros(self.num_envs, device=self.device)
         self.e_z = torch.zeros(self.num_envs, device=self.device)
         self.terrain_raycast_miss_ratio = torch.zeros(self.num_envs, device=self.device)
@@ -305,6 +311,7 @@ class WaypointWindowBaseCommand(CommandTerm):
         path_arc_s = torch.zeros(num_envs, self._k_max, device=self.device)
         path_arc_s[:, 1:] = torch.cumsum(seg_len, dim=1)
         path_total_s = torch.gather(path_arc_s, 1, end_index.unsqueeze(1)).squeeze(1)
+        path_total_s_xy = torch.gather(path_arc_s_xy, 1, end_index.unsqueeze(1)).squeeze(1)
 
         # Commit caches.
         self.speed_scale[env_ids_tensor] = speed_scale
@@ -326,11 +333,14 @@ class WaypointWindowBaseCommand(CommandTerm):
         self.terrain_hit_mask[env_ids_tensor] = terrain_hit_mask
         self.path_points_w[env_ids_tensor] = path_points
         self.path_arc_s[env_ids_tensor] = path_arc_s
+        self.path_arc_s_xy[env_ids_tensor] = path_arc_s_xy
         self.path_valid_mask[env_ids_tensor] = valid_vertices
         self.path_total_s[env_ids_tensor] = path_total_s
+        self.path_total_s_xy[env_ids_tensor] = path_total_s_xy
 
         self.path_time_ref[env_ids_tensor] = 0.0
         self.progress_delta[env_ids_tensor] = 0.0
+        self.progress_s_xy_prev[env_ids_tensor] = 0.0
         self.e_xy[env_ids_tensor] = 0.0
         self.e_z[env_ids_tensor] = 0.0
         self.tangent_dir_c[env_ids_tensor] = 0.0
@@ -355,11 +365,18 @@ class WaypointWindowBaseCommand(CommandTerm):
         tau_candidate = torch.minimum(tau_prev + self.speed_scale * dt, self.path_end_time)
         tau_new = torch.where(self.just_resampled_mask, tau_prev, tau_candidate)
 
-        s_prev = self._interpolate_scalar(self.path_arc_s, tau_prev.unsqueeze(1), self.path_vertex_count).squeeze(1)
-        s_new = self._interpolate_scalar(self.path_arc_s, tau_new.unsqueeze(1), self.path_vertex_count).squeeze(1)
-
-        self.progress_delta[:] = torch.clamp_min(s_new - s_prev, 0.0)
+        root_xy = self.robot.data.root_pos_w[:, :2]
+        s_proj_xy_now = self._project_root_xy_to_path_arc_s(
+            root_xy=root_xy,
+            path_xy=self.path_xy_w,
+            path_arc_s_xy=self.path_arc_s_xy,
+            vertex_count=self.path_vertex_count,
+            prev_s_xy=self.progress_s_xy_prev,
+        )
+        raw_delta = s_proj_xy_now - self.progress_s_xy_prev
+        self.progress_delta[:] = torch.clamp(torch.clamp_min(raw_delta, 0.0), max=self._MAX_STEP_PROGRESS_M)
         self.progress_delta[self.just_resampled_mask] = 0.0
+        self.progress_s_xy_prev[:] = s_proj_xy_now
         self.path_time_ref[:] = tau_new
 
         self._refresh_command_buffers(torch.arange(self.num_envs, device=self.device, dtype=torch.long))
@@ -373,6 +390,9 @@ class WaypointWindowBaseCommand(CommandTerm):
         finite_env_mask &= torch.isfinite(self.path_base_z_w).all(dim=1)
         finite_env_mask &= torch.isfinite(self.terrain_z_w).all(dim=1)
         finite_env_mask &= torch.isfinite(self.terrain_raycast_miss_ratio)
+        finite_env_mask &= torch.isfinite(self.path_arc_s_xy).all(dim=1)
+        finite_env_mask &= torch.isfinite(self.path_total_s_xy)
+        finite_env_mask &= torch.isfinite(self.progress_s_xy_prev)
         finite_env_mask = self._append_strategy_finite_mask(finite_env_mask)
 
         if not torch.all(finite_env_mask):
@@ -599,6 +619,52 @@ class WaypointWindowBaseCommand(CommandTerm):
         gather_lo = torch.gather(values, 1, idx_lo)
         gather_hi = torch.gather(values, 1, idx_hi)
         return gather_lo + alpha * (gather_hi - gather_lo)
+
+    def _project_root_xy_to_path_arc_s(
+        self,
+        root_xy: torch.Tensor,
+        path_xy: torch.Tensor,
+        path_arc_s_xy: torch.Tensor,
+        vertex_count: torch.Tensor,
+        prev_s_xy: torch.Tensor,
+    ) -> torch.Tensor:
+        # Segment endpoints: (E, K-1, 2)
+        p0 = path_xy[:, :-1, :]
+        p1 = path_xy[:, 1:, :]
+        seg = p1 - p0
+
+        # Nearest-point projection factor on each segment.
+        rel = root_xy.unsqueeze(1) - p0
+        seg_len_sq = torch.clamp_min(torch.sum(seg * seg, dim=2), 1.0e-6)
+        proj_u = torch.clamp(torch.sum(rel * seg, dim=2) / seg_len_sq, min=0.0, max=1.0)
+        proj_points = p0 + proj_u.unsqueeze(2) * seg
+        dist_sq = torch.sum((root_xy.unsqueeze(1) - proj_points) ** 2, dim=2)
+
+        # Keep only valid segments and those inside local arc-length window.
+        seg_idx = torch.arange(self._k_max - 1, device=self.device, dtype=torch.long).unsqueeze(0)
+        valid_seg = seg_idx < (vertex_count - 1).unsqueeze(1)
+
+        seg_s_start = path_arc_s_xy[:, :-1]
+        seg_len = torch.sqrt(seg_len_sq)
+        seg_s_end = seg_s_start + seg_len
+
+        lower = torch.clamp_min(prev_s_xy - self._PROGRESS_BACKWARD_WINDOW_M, 0.0)
+        upper = torch.minimum(prev_s_xy + self._PROGRESS_FORWARD_WINDOW_M, self.path_total_s_xy)
+        in_window = (seg_s_end >= lower.unsqueeze(1)) & (seg_s_start <= upper.unsqueeze(1))
+
+        masked_dist_sq = torch.where(valid_seg & in_window, dist_sq, torch.full_like(dist_sq, float("inf")))
+        has_window_candidate = torch.isfinite(masked_dist_sq).any(dim=1)
+
+        # Fallback to nearest valid segment when window has no candidate.
+        fallback_dist_sq = torch.where(valid_seg, dist_sq, torch.full_like(dist_sq, float("inf")))
+        final_dist_sq = torch.where(has_window_candidate.unsqueeze(1), masked_dist_sq, fallback_dist_sq)
+
+        closest_idx = torch.argmin(final_dist_sq, dim=1)
+        closest_u = proj_u.gather(1, closest_idx.unsqueeze(1)).squeeze(1)
+        closest_s_start = seg_s_start.gather(1, closest_idx.unsqueeze(1)).squeeze(1)
+        closest_seg_len = seg_len.gather(1, closest_idx.unsqueeze(1)).squeeze(1)
+        s_proj = closest_s_start + closest_u * closest_seg_len
+        return torch.minimum(torch.clamp_min(s_proj, 0.0), self.path_total_s_xy)
 
     def _update_debug_path_points(self, env_ids: torch.Tensor):
         if env_ids.numel() == 0:

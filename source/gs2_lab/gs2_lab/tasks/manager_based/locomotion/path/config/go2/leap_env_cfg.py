@@ -39,13 +39,13 @@ LEAP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
     use_cache=False,
     curriculum=True,
     sub_terrains={
-        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.4),
+        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.6),
         "ring_platform": terrain_gen.MeshFloatingRingTerrainCfg(
-            proportion=0.3,
+            proportion=0.1,
             platform_width=4.0,
             ring_width_range=(0.10, 0.10),
-            ring_height_range=(0.0, 0.2),
-            ring_thickness=0.10,
+            ring_height_range=(0.0, 0.1),
+            ring_thickness=0.07,
         ),
         "ring_gap": terrain_gen.MeshGapTerrainCfg(
             proportion=0.3,
@@ -251,7 +251,7 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.sim.physics_material = self.scene.terrain.physics_material
 
         # Rewards (aligned with GapJump).
-        self.rewards.path_progress.weight = 8.0
+        self.rewards.path_progress.weight = 10.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.1
 
         self.rewards.track_path_xy_exp.weight = 1.0
@@ -265,7 +265,7 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.rewards.track_path_heading_exp.params["degenerate_neutral"] = True
 
         self.rewards.path_limit_termination.weight = -50.0
-        self.rewards.illegal_contact_termination.weight = -50.0
+        self.rewards.illegal_contact_termination.weight = -10.0
         self.rewards.flat_orientation_l2.weight = -5.0
         self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
@@ -278,11 +278,11 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.rewards.jump_flight_full_air.weight = 8.0
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
-        self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
+        self.rewards.jump_flight_full_air.params["phase_beta"] = 1.0
         self.rewards.ring_platform_full_air_nearby.weight = 8.0
         self.rewards.ring_platform_full_air_nearby.params["ring_sub_terrain_name"] = "ring_platform"
         self.rewards.ring_platform_full_air_nearby.params["contact_force_threshold"] = 1.0
-        self.rewards.ring_platform_full_air_nearby.params["ring_margin_m"] = 0.2
+        self.rewards.ring_platform_full_air_nearby.params["ring_margin_m"] = 0.05
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
         self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06
         self.rewards.joint_pos_limits.weight = 0.0
@@ -308,6 +308,21 @@ class UnitreeGo2PathLeapEnvCfg_PLAY(UnitreeGo2PathLeapEnvCfg):
             self.scene.terrain.terrain_generator.num_rows = 5
             self.scene.terrain.terrain_generator.num_cols = 5
             self.scene.terrain.terrain_generator.curriculum = False
+
+            self.scene.terrain.terrain_generator.sub_terrains = {
+                "ring_platform": terrain_gen.MeshFloatingRingTerrainCfg(
+                    proportion=0.5,
+                    platform_width=4.0,
+                    ring_width_range=(0.10, 0.10),
+                    ring_height_range=(0.05, 0.05),
+                    ring_thickness=0.10,
+                ),
+                "ring_gap": terrain_gen.MeshGapTerrainCfg(
+                    proportion=0.0,
+                    gap_width_range=(0.15, 0.4),
+                    platform_width=4.0,
+                ),
+            }
 
         self.observations.policy.enable_corruption = False
         self.commands.waypoint_window.debug_vis = False

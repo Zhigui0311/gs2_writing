@@ -43,7 +43,7 @@ LEAP_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         "ring_platform": terrain_gen.MeshFloatingRingTerrainCfg(
             proportion=0.3,
             platform_width=4.0,
-            ring_width_range=(0.10, 0.20),
+            ring_width_range=(0.10, 0.10),
             ring_height_range=(0.0, 0.2),
             ring_thickness=0.10,
         ),
@@ -269,9 +269,9 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.rewards.flat_orientation_l2.weight = -5.0
         self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
-        self.rewards.joint_acc_l2.weight = -1.0e-7
-        self.rewards.action_rate_l2.weight = -0.005
-        self.rewards.joint_torques_l2.weight = -1.0e-4
+        self.rewards.joint_acc_l2.weight = -2.0e-7
+        self.rewards.action_rate_l2.weight = -0.01
+        self.rewards.joint_torques_l2.weight = -2.5e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
         self.rewards.feet_edge_penalty.weight = -1.0

@@ -129,7 +129,9 @@ class WaypointWindowBaseCommand(CommandTerm):
     def _compute_z_profile_for_resample(
         self,
         num_envs: int,
+        env_ids_tensor: torch.Tensor,
         end_time: torch.Tensor,
+        path_xy: torch.Tensor,
         terrain_z: torch.Tensor,
         terrain_hit_mask: torch.Tensor,
         valid_vertices: torch.Tensor,
@@ -286,7 +288,9 @@ class WaypointWindowBaseCommand(CommandTerm):
             strategy_state,
         ) = self._compute_z_profile_for_resample(
             num_envs=num_envs,
+            env_ids_tensor=env_ids_tensor,
             end_time=end_time,
+            path_xy=path_xy,
             terrain_z=terrain_z,
             terrain_hit_mask=terrain_hit_mask,
             valid_vertices=valid_vertices,

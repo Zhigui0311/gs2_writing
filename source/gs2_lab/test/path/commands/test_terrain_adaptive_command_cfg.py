@@ -22,8 +22,14 @@ def test_terrain_adaptive_cfg_defaults():
     assert cfg.terrain_follow_smoothing_passes == 2
     assert cfg.terrain_follow_kernel == (0.2, 0.6, 0.2)
     assert cfg.terrain_follow_max_dz_per_step_m == 0.06
+    assert cfg.special_band_tolerance_m == 0.06
 
 
 def test_kernel_validation_rejects_negative_value():
     with pytest.raises(ValueError):
         WaypointWindowTerrainAdaptiveCommandCfg(terrain_follow_kernel=(0.2, -0.1, 0.9))
+
+
+def test_special_band_tolerance_m_must_be_non_negative():
+    with pytest.raises(ValueError):
+        WaypointWindowTerrainAdaptiveCommandCfg(special_band_tolerance_m=-0.01)

@@ -36,7 +36,9 @@ class WaypointWindowGapAdaptiveCommand(WaypointWindowBaseCommand):
     def _compute_z_profile_for_resample(
         self,
         num_envs: int,
+        env_ids_tensor: torch.Tensor,
         end_time: torch.Tensor,
+        path_xy: torch.Tensor,
         terrain_z: torch.Tensor,
         terrain_hit_mask: torch.Tensor,
         valid_vertices: torch.Tensor,
@@ -50,6 +52,7 @@ class WaypointWindowGapAdaptiveCommand(WaypointWindowBaseCommand):
         torch.Tensor,
         dict[str, torch.Tensor],
     ]:
+        del env_ids_tensor, path_xy
         clear_min, clear_max = self.cfg.terrain_nominal_clearance_range_m
         terrain_nominal_clearance = torch.empty(num_envs, device=self.device).uniform_(clear_min, clear_max)
         path_base_z = terrain_z + terrain_nominal_clearance.unsqueeze(1)

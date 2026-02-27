@@ -24,7 +24,9 @@ class WaypointWindowRandomJumpCommand(WaypointWindowBaseCommand):
     def _compute_z_profile_for_resample(
         self,
         num_envs: int,
+        env_ids_tensor: torch.Tensor,
         end_time: torch.Tensor,
+        path_xy: torch.Tensor,
         terrain_z: torch.Tensor,
         terrain_hit_mask: torch.Tensor,
         valid_vertices: torch.Tensor,
@@ -38,7 +40,7 @@ class WaypointWindowRandomJumpCommand(WaypointWindowBaseCommand):
         torch.Tensor,
         dict[str, torch.Tensor],
     ]:
-        del terrain_z, terrain_hit_mask, valid_vertices, end_index, path_arc_s_xy
+        del env_ids_tensor, path_xy, terrain_z, terrain_hit_mask, valid_vertices, end_index, path_arc_s_xy
         base_h_min, base_h_max = self.cfg.path_base_height_range
         path_base_height = torch.empty(num_envs, device=self.device).uniform_(base_h_min, base_h_max)
         path_base_z = path_base_height.unsqueeze(1).expand(-1, self._k_max)
@@ -152,4 +154,3 @@ class WaypointWindowRandomJumpCommand(WaypointWindowBaseCommand):
         sigma_t[:, :n_total] = sigma_raw
         active[:, :n_total] = True
         return amp, mu_t, sigma_t, active
-

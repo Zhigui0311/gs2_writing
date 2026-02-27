@@ -4,6 +4,6 @@ python scripts/rsl_rl/train.py --task Gs2-Path-GapJump-Unitree-Go2-Symmetry-v0 -
 
 python scripts/rsl_rl/play.py --task Gs2-Path-GapJump-Unitree-Go2-Symmetry-Play-v0 --headless --video --device cuda:7 agent.device=cuda:7 --checkpoint 
 
-Gs2-Path-TerrainAdaptive-Unitree-Go2-Symmetry-v0
+python scripts/rsl_rl/play.py --task Gs2-Path-TerrainAdaptive-Unitree-Go2-Symmetry-v0 --headless --video --device cuda:7 agent.device=cuda:7 --checkpoint 
 
 python scripts/rsl_rl/play.py --task Gs2-Path-Leap-Unitree-Go2-Symmetry-Play-v0 --headless --video --device cuda:7 agent.device=cuda:7 --checkpoint 

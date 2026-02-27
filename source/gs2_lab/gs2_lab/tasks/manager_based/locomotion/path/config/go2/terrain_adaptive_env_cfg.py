@@ -311,13 +311,38 @@ class UnitreeGo2PathTerrainAdaptiveEnvCfg_PLAY(UnitreeGo2PathTerrainAdaptiveEnvC
     def __post_init__(self) -> None:
         super().__post_init__()
 
-        self.scene.num_envs = 16
+        self.scene.num_envs = 128
         self.scene.env_spacing = 12.0
         self.scene.terrain.max_init_terrain_level = None
         if self.scene.terrain.terrain_generator is not None:
             self.scene.terrain.terrain_generator.num_rows = 5
             self.scene.terrain.terrain_generator.num_cols = 5
             self.scene.terrain.terrain_generator.curriculum = False
+            
+            self.scene.terrain.terrain_generator.sub_terrains = {
+                "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
+                    proportion=0.5,
+                    step_height_range=(0.05, 0.15),
+                    step_width=0.3,
+                    platform_width=3.0,
+                    border_width=1.0,
+                    holes=False,
+                ),
+                "inverted_pyramid_stairs": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+                    proportion=0.0,
+                    step_height_range=(0.05, 0.15),
+                    step_width=0.3,
+                    platform_width=3.0,
+                    border_width=1.0,
+                    holes=False,
+                ),
+                "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
+                    proportion=0.0,
+                    slope_range=(0.0, 0.4),
+                    platform_width=2.0,
+                    border_width=0.25,
+                ),
+            }
 
         self.observations.policy.enable_corruption = False
         self.commands.waypoint_window.debug_vis = False

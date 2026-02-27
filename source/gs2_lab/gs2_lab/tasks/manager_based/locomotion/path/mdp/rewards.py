@@ -16,7 +16,6 @@ from isaaclab.envs import mdp
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
 from isaaclab.utils.warp import convert_to_warp_mesh, raycast_mesh
-from isaaclab.terrains.trimesh.mesh_terrains_cfg import MeshFloatingRingTerrainCfg
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -25,7 +24,6 @@ if TYPE_CHECKING:
 
 
 _TERRAIN_WARP_MESH_CACHE: dict[str, Any] = {}
-_SUB_TERRAIN_COL_RANGE_CACHE: dict[tuple[int, str], tuple[int, int]] = {}
 
 
 def _get_or_create_terrain_warp_mesh(terrain_prim_path: str, device: str):
@@ -187,101 +185,6 @@ def _full_airborne_mask(
     contact_forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :]
     in_contact = torch.linalg.norm(contact_forces, dim=-1).max(dim=1)[0] > contact_force_threshold
     return torch.sum(in_contact.to(torch.long), dim=1) == 0
-
-
-def _resolve_sub_terrain_col_range(terrain_gen_cfg: Any, sub_terrain_name: str) -> tuple[int, int]:
-    """Resolve [start_col, end_col] for a named sub-terrain under curriculum column assignment."""
-    cache_key = (id(terrain_gen_cfg), sub_terrain_name)
-    if cache_key in _SUB_TERRAIN_COL_RANGE_CACHE:
-        return _SUB_TERRAIN_COL_RANGE_CACHE[cache_key]
-
-    if sub_terrain_name not in terrain_gen_cfg.sub_terrains:
-        available_names = list(terrain_gen_cfg.sub_terrains.keys())
-        raise ValueError(
-            f"Unknown sub-terrain '{sub_terrain_name}'. Available names: {available_names}."
-        )
-
-    num_cols = int(terrain_gen_cfg.num_cols)
-    if num_cols <= 0:
-        raise ValueError(f"Expected num_cols > 0, got {num_cols}.")
-
-    proportions = [float(sub_cfg.proportion) for sub_cfg in terrain_gen_cfg.sub_terrains.values()]
-    total = sum(proportions)
-    if total <= 0.0:
-        raise ValueError(f"Expected positive total sub-terrain proportion, got {total}.")
-
-    proportions = [value / total for value in proportions]
-    cumulative = torch.cumsum(torch.tensor(proportions, dtype=torch.float64), dim=0)
-    sub_terrain_names = list(terrain_gen_cfg.sub_terrains.keys())
-    target_index = sub_terrain_names.index(sub_terrain_name)
-
-    col_ids = torch.arange(num_cols, dtype=torch.float64)
-    ratios = col_ids / float(num_cols) + 1.0e-3
-    col_sub_indices = torch.searchsorted(cumulative, ratios, right=False)
-    target_cols = torch.nonzero(col_sub_indices == target_index, as_tuple=False).squeeze(-1)
-    if target_cols.numel() == 0:
-        raise ValueError(
-            f"Sub-terrain '{sub_terrain_name}' does not map to any curriculum column with num_cols={num_cols}."
-        )
-
-    start_col = int(target_cols[0].item())
-    end_col = int(target_cols[-1].item())
-    _SUB_TERRAIN_COL_RANGE_CACHE[cache_key] = (start_col, end_col)
-    return start_col, end_col
-
-
-def ring_platform_full_air_nearby(
-    env: ManagerBasedRLEnv,
-    sensor_cfg: SceneEntityCfg,
-    ring_sub_terrain_name: str,
-    contact_force_threshold: float = 1.0,
-    ring_margin_m: float = 0.15,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Reward full-air state near the floating-ring belt on a named ring sub-terrain."""
-    if contact_force_threshold < 0.0:
-        raise ValueError(f"Expected contact_force_threshold >= 0.0, got {contact_force_threshold}.")
-    if ring_margin_m < 0.0:
-        raise ValueError(f"Expected ring_margin_m >= 0.0, got {ring_margin_m}.")
-    if len(ring_sub_terrain_name) == 0:
-        raise ValueError("Expected non-empty ring_sub_terrain_name.")
-
-    terrain = env.scene.terrain
-    terrain_gen_cfg = terrain.cfg.terrain_generator
-    if terrain_gen_cfg is None or not terrain_gen_cfg.curriculum:
-        return torch.zeros(env.num_envs, device=env.device)
-
-    target_sub_cfg = terrain_gen_cfg.sub_terrains.get(ring_sub_terrain_name)
-    if target_sub_cfg is None:
-        available_names = list(terrain_gen_cfg.sub_terrains.keys())
-        raise ValueError(
-            f"Unknown sub-terrain '{ring_sub_terrain_name}'. Available names: {available_names}."
-        )
-
-    if not isinstance(target_sub_cfg, MeshFloatingRingTerrainCfg):
-        raise ValueError(
-            f"Sub-terrain '{ring_sub_terrain_name}' must be MeshFloatingRingTerrainCfg, got {type(target_sub_cfg)}."
-        )
-
-    start_col, end_col = _resolve_sub_terrain_col_range(terrain_gen_cfg, ring_sub_terrain_name)
-    col_mask = (terrain.terrain_types >= start_col) & (terrain.terrain_types <= end_col)
-
-    asset = env.scene[asset_cfg.name]
-    base_xy_w = asset.data.root_pos_w[:, :2]
-    local_xy = base_xy_w - terrain.env_origins[:, :2]
-    d_inf = torch.amax(torch.abs(local_xy), dim=1)
-
-    ring_width_min, ring_width_max = target_sub_cfg.ring_width_range
-    ring_width_ref = 0.5 * (float(ring_width_min) + float(ring_width_max))
-    if ring_width_ref < 0.0:
-        raise ValueError(f"Expected ring_width_ref >= 0.0, got {ring_width_ref}.")
-
-    inner_half = 0.5 * float(target_sub_cfg.platform_width)
-    outer_half = inner_half + ring_width_ref
-    near_ring = (d_inf >= inner_half - ring_margin_m) & (d_inf <= outer_half + ring_margin_m)
-
-    full_airborne = _full_airborne_mask(env, sensor_cfg=sensor_cfg, contact_force_threshold=contact_force_threshold)
-    return col_mask.to(dtype=d_inf.dtype) * near_ring.to(dtype=d_inf.dtype) * full_airborne.to(dtype=d_inf.dtype)
 
 
 def jump_peak_height_tracking_exp(

@@ -115,6 +115,8 @@ def _detect_single_ring_event_from_height(
     torch.Tensor,
     torch.Tensor,
     torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
 ]:
     """Detect first ring-like bump segment from terrain height residual and build one jump event."""
     num_envs = terrain_z.shape[0]
@@ -128,7 +130,20 @@ def _detect_single_ring_event_from_height(
         ring_detected = torch.zeros(num_envs, dtype=torch.bool, device=terrain_z.device)
         ring_valid = torch.zeros(num_envs, dtype=torch.bool, device=terrain_z.device)
         ring_width = torch.zeros(num_envs, device=terrain_z.device)
-        return amp, mu_t, sigma_t, active, ring_detected, ring_valid, ring_width, ring_segment_mask
+        ring_start_idx = end_index.clone()
+        ring_end_idx = end_index.clone()
+        return (
+            amp,
+            mu_t,
+            sigma_t,
+            active,
+            ring_detected,
+            ring_valid,
+            ring_width,
+            ring_segment_mask,
+            ring_start_idx,
+            ring_end_idx,
+        )
 
     k_max = terrain_z.shape[1]
     vertex_ids = torch.arange(k_max, device=terrain_z.device).unsqueeze(0).expand(num_envs, -1)
@@ -179,7 +194,37 @@ def _detect_single_ring_event_from_height(
     mu_t[:, 0] = mu
     sigma_t[:, 0] = sigma_slot
     active[:, 0] = ring_valid
-    return amp, mu_t, sigma_t, active, ring_detected, ring_valid, ring_width, ring_segment_mask
+    return amp, mu_t, sigma_t, active, ring_detected, ring_valid, ring_width, ring_segment_mask, start_idx, end_idx
+
+
+def _build_ring_linear_base(
+    terrain_z: torch.Tensor,
+    ring_start_idx: torch.Tensor,
+    ring_end_idx: torch.Tensor,
+    use_ring_event: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build ring-segment linear baseline from segment boundaries."""
+    num_envs, k_max = terrain_z.shape
+    vertex_ids = torch.arange(k_max, device=terrain_z.device).unsqueeze(0).expand(num_envs, -1)
+    vertex_ids_f = vertex_ids.to(terrain_z.dtype)
+
+    ring_start_idx = torch.clamp(ring_start_idx, min=0, max=k_max - 1)
+    ring_end_idx = torch.clamp(ring_end_idx, min=0, max=k_max - 1)
+
+    z_left = torch.gather(terrain_z, 1, ring_start_idx.unsqueeze(1)).squeeze(1)
+    z_right = torch.gather(terrain_z, 1, ring_end_idx.unsqueeze(1)).squeeze(1)
+
+    segment_len = torch.clamp_min((ring_end_idx - ring_start_idx).to(terrain_z.dtype), 1.0)
+    alpha = (vertex_ids_f - ring_start_idx.unsqueeze(1).to(terrain_z.dtype)) / segment_len.unsqueeze(1)
+    alpha = torch.clamp(alpha, min=0.0, max=1.0)
+    z_interp = z_left.unsqueeze(1) + (z_right - z_left).unsqueeze(1) * alpha
+
+    ring_segment_mask = (
+        use_ring_event.unsqueeze(1)
+        & (vertex_ids >= ring_start_idx.unsqueeze(1))
+        & (vertex_ids < ring_end_idx.unsqueeze(1))
+    )
+    return z_interp, ring_segment_mask
 
 
 class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
@@ -261,6 +306,8 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
             ring_jump_active,
             ring_width,
             ring_segment_mask,
+            ring_start_idx,
+            ring_end_idx,
         ) = _detect_single_ring_event_from_height(
             terrain_z=terrain_z,
             terrain_z_trend=ring_terrain_trend,
@@ -280,9 +327,15 @@ class WaypointWindowTerrainAdaptiveCommand(WaypointWindowBaseCommand):
         event_sigma_t = torch.where(use_gap_event.unsqueeze(1), gap_event_sigma_t, ring_event_sigma_t)
         event_active_mask = torch.where(use_gap_event.unsqueeze(1), gap_event_active_mask, ring_event_active_mask)
 
-        z_ring_base = ring_terrain_trend + terrain_nominal_clearance.unsqueeze(1)
-        ring_segment_mask = ring_segment_mask & use_ring_event.unsqueeze(1)
-        z_base = torch.where(ring_segment_mask, z_ring_base, z_base_follow)
+        z_ring_interp, ring_linear_mask = _build_ring_linear_base(
+            terrain_z=terrain_z,
+            ring_start_idx=ring_start_idx,
+            ring_end_idx=ring_end_idx,
+            use_ring_event=use_ring_event,
+        )
+        z_ring_base = z_ring_interp + terrain_nominal_clearance.unsqueeze(1)
+        ring_apply_mask = ring_segment_mask & ring_linear_mask
+        z_base = torch.where(ring_apply_mask, z_ring_base, z_base_follow)
 
         end_z = torch.gather(z_base, 1, end_index.unsqueeze(1))
         z_base = torch.where(valid_vertices, z_base, end_z)

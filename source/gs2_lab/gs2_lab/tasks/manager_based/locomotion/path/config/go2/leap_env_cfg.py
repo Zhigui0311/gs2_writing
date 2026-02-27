@@ -190,20 +190,20 @@ class UnitreeGo2PathLeapCommandsCfg(BaseCommandsCfg):
         terrain_nominal_clearance_range_m=(0.30, 0.36),
         gap_min_width_m=0.0,
         gap_event_time_margin_s=0.25,
-        gap_jump_amp_scale=1.0,
+        gap_jump_amp_scale=0.8,
         gap_jump_amp_bias_m=0.05,
         gap_jump_amp_clamp_m=(0.08, 0.30),
-        gap_jump_sigma_scale=1.0,
+        gap_jump_sigma_scale=0.8,
         gap_jump_sigma_clamp_s=(0.12, 0.5),
         ring_event_enabled=True,
-        ring_detect_height_min_m=0.03,
+        ring_detect_height_min_m=0.015,
         ring_detect_width_range_m=(0.05, 0.60),
         ring_return_tol_m=0.02,
-        ring_jump_amp_scale=1.0,
-        ring_jump_amp_bias_m=0.02,
-        ring_jump_amp_clamp_m=(0.06, 0.25),
-        ring_jump_sigma_scale=1.0,
-        ring_jump_sigma_clamp_s=(0.10, 0.40),
+        ring_jump_amp_scale=0.0,
+        ring_jump_amp_bias_m=0.00,
+        ring_jump_amp_clamp_m=(0.00, 0.25),
+        ring_jump_sigma_scale=10.0,
+        ring_jump_sigma_clamp_s=(0.10, 0.90),
         terrain_follow_smoothing_enabled=True,
         terrain_follow_smoothing_passes=2,
         terrain_follow_kernel=(0.15, 0.7, 0.15),
@@ -334,7 +334,22 @@ class UnitreeGo2PathLeapEnvCfg_DEBUG(UnitreeGo2PathLeapEnvCfg):
         if self.scene.terrain.terrain_generator is not None:
             self.scene.terrain.terrain_generator.num_rows = 5
             self.scene.terrain.terrain_generator.num_cols = 5
-            self.scene.terrain.terrain_generator.curriculum = False
+            self.scene.terrain.terrain_generator.curriculum = True
+            
+            self.scene.terrain.terrain_generator.sub_terrains = {
+                "ring_platform": terrain_gen.MeshFloatingRingTerrainCfg(
+                    proportion=0.5,
+                    platform_width=4.0,
+                    ring_width_range=(0.10, 0.10),
+                    ring_height_range=(0.0, 0.1),
+                    ring_thickness=0.10,
+                ),
+                "ring_gap": terrain_gen.MeshGapTerrainCfg(
+                    proportion=0.5,
+                    gap_width_range=(0.15, 0.4),
+                    platform_width=4.0,
+                ),
+            }
 
         self.observations.policy.enable_corruption = False
         self.commands.waypoint_window.debug_vis = True

@@ -144,6 +144,17 @@ class UnitreeGo2PathLeapRewardsCfg(RewardsCfg):
             "phase_beta": MISSING,
         },
     )
+    ring_platform_full_air_nearby = RewTerm(
+        func=mdp.ring_platform_full_air_nearby,
+        weight=MISSING,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
+            "ring_sub_terrain_name": MISSING,
+            "contact_force_threshold": MISSING,
+            "ring_margin_m": MISSING,
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
     path_stand_still_joint_deviation_l1 = RewTerm(
         func=mdp.path_stand_still_joint_deviation_l1,
         weight=MISSING,
@@ -268,6 +279,10 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.5
+        self.rewards.ring_platform_full_air_nearby.weight = 8.0
+        self.rewards.ring_platform_full_air_nearby.params["ring_sub_terrain_name"] = "ring_platform"
+        self.rewards.ring_platform_full_air_nearby.params["contact_force_threshold"] = 1.0
+        self.rewards.ring_platform_full_air_nearby.params["ring_margin_m"] = 0.2
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
         self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06
         self.rewards.joint_pos_limits.weight = 0.0

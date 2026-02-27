@@ -53,7 +53,7 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         ),
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
             proportion=0.2,
-            step_height_range=(0.05, 0.23),
+            step_height_range=(0.05, 0.15),
             step_width=0.3,
             platform_width=3.0,
             border_width=1.0,
@@ -61,7 +61,7 @@ TERRAIN_ADAPTIVE_MIXED_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
         ),
         "inverted_pyramid_stairs": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
             proportion=0.2,
-            step_height_range=(0.05, 0.23),
+            step_height_range=(0.05, 0.15),
             step_width=0.3,
             platform_width=3.0,
             border_width=1.0,
@@ -240,7 +240,7 @@ class UnitreeGo2PathTerrainAdaptiveEnvCfg(LocomotionPathEnvCfg):
         super().__post_init__()
 
         self.scene.robot = UNITREE_GO2_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-        self.episode_length_s = 8.0
+        self.episode_length_s = 12.0
 
         self.scene.terrain = TerrainImporterCfg(
             prim_path="/World/ground",
@@ -283,9 +283,9 @@ class UnitreeGo2PathTerrainAdaptiveEnvCfg(LocomotionPathEnvCfg):
         self.rewards.flat_orientation_l2.weight = -2.5
         self.rewards.lin_vel_z_l2.weight = -0.0
         self.rewards.ang_vel_xy_l2.weight = -0.05
-        self.rewards.joint_acc_l2.weight = -1.0e-7
-        self.rewards.action_rate_l2.weight = -0.005
-        self.rewards.joint_torques_l2.weight = -1.0e-4
+        self.rewards.joint_acc_l2.weight = -2.0e-7
+        self.rewards.action_rate_l2.weight = -0.01
+        self.rewards.joint_torques_l2.weight = -2.0e-4
         self.rewards.joint_deviation_l1_hip.weight = -0.1
         self.rewards.feet_air_time.weight = 0.25
         self.rewards.feet_edge_penalty.weight = -0.0

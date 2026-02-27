@@ -200,20 +200,9 @@ g(t)=\exp\left(-\tfrac12\left(\frac{\tau_t-\mu}{\beta\sigma}\right)^2\right),
 
 `full_airborne` 基于足端接触力阈值（`contact_force_threshold=1.0`）判断四足是否全部离地。
 
-### 4.4 ring_platform 附近全腾空奖励（额外偏置）
+### 4.4 ring_platform 全腾空奖励（已下线）
 
-`ring_platform_full_air_nearby`：
-\[
-\rho_\text{ring}(t)=\mathbb{I}[\text{on ring\_platform terrain}]\cdot
-\mathbb{I}[\text{near ring belt}]\cdot
-\mathbb{I}[\text{full\_airborne}],\quad w=8.
-\]
-
-“near ring belt” 用 \(L_\infty\) 距离近似：令局部坐标 \(\mathbf{u}=\mathbf{x}^w_{t,xy}-\text{env\_origin}_{xy}\)，则
-\[
-d_\infty=\max(|u_x|,|u_y|),
-\]
-若 \(d_\infty\in[\tfrac12 W_\text{inner}-m,\ \tfrac12 W_\text{outer}+m]\) 则判定靠近 ring（这里 \(m=\) `ring_margin_m=0.05`）。
+`ring_platform_full_air_nearby` 已从任务中删除。当前 Leap 任务统一采用 event-gated 的 `jump_flight_full_air` 作为腾空激励，避免“地形区域奖励”和“命令事件奖励”不同步。
 
 ### 4.5 feet_edge_penalty（防踩边）
 
@@ -247,7 +236,7 @@ d_\infty=\max(|u_x|,|u_y|),
 ## 现有设计的主要不足（按影响优先级）
 
 1) **`path_progress` 本质是常量存活奖励，可能稀释 Leap 关键稀有信号**  
-   它不直接依赖机器人真实前进或跟踪质量，只要不早终止就稳定给分。这会让 PPO 的优势主要由“有没有被终止”主导，而 `jump_flight_full_air` / `ring_platform_full_air_nearby` 这类只在少数时空区域触发的项变成高方差 bonus，学习更不稳定。
+   它不直接依赖机器人真实前进或跟踪质量，只要不早终止就稳定给分。这会让 PPO 的优势主要由“有没有被终止”主导，而 `jump_flight_full_air` 这类只在少数时空区域触发的项变成高方差 bonus，学习更不稳定。
 
 2) **跳跃相位是隐变量，但观测里没有显式相位/事件特征**  
    policy 只能从未来 waypoint window 的 \(z\) bump 形状间接推断“快到峰值了”，但没有 \(\tau_t-\mu\)、\(\sigma\)、是否检测到 gap 等更直接的条件变量。结果常见是跳得太早/太晚（全腾空奖励 gate 很窄），或为追全腾空而产生不必要的纵向振荡。
@@ -255,8 +244,8 @@ d_\infty=\max(|u_x|,|u_y|),
 3) **缺少落地质量/冲击约束，容易学到高冲击但短期高回报的跳法**  
    当前正则项对落地冲击约束较弱：没有显式 landing penalty（尽管 `rewards.py` 中已实现 `jump_landing_stability_penalty` 等）。另外 `flat_orientation_l2` 可能在起跳/落地需要的俯仰姿态上过度压制，导致策略用更糟方式补偿。
 
-4) **`ring_platform_full_air_nearby` 可能引入“无事件也强迫跳”的偏置**  
-   它不依赖 `has_jump_intent`，只要在 ring_platform 且靠近 ring belt 就加分，可能驱动策略在不需要时也跳，和路径跟踪稳定目标冲突。它把“在哪类地形跳”耦合进奖励，但命令事件生成仍主要依赖 gap 的 raycast miss；两套机制可能不同步。
+4) **ring 结构场景仍需保持“命令事件与奖励 gate 一致”**  
+   虽然 `ring_platform_full_air_nearby` 已删除，但如果未来新增 ring 专项奖励，仍应保持与命令事件同步，避免再次出现“奖励驱动跳跃但事件未对齐”的不一致。
 
 5) **事件生成是“单事件槽 + 取第一个 gap 段”，对复杂地形不够表达**  
    ring/多 gap 情况下，最相关的 gap 未必是第一个 miss 段，从而导致 \((\mu,\sigma,A)\) 与真正需要跨越的结构不匹配，policy 会被迫学“错误时刻的跳”。
@@ -303,4 +292,3 @@ d_\infty=\max(|u_x|,|u_y|),
 如果希望把“不足”进一步落到更具体的改动建议上（精确到 reward term、权重建议区间、以及是否需要改 observation），建议先明确两个目标取向：
 1. 更看重“成功跨 gap 的成功率”还是“落地冲击小、动作更像真实 Go2”？
 2. 是否允许 policy 使用“事件相位特征”（\(\mu-\tau\) 这类），还是坚持只靠 proprioception + waypoint window 自己推断？
-

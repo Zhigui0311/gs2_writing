@@ -144,17 +144,6 @@ class UnitreeGo2PathLeapRewardsCfg(RewardsCfg):
             "phase_beta": MISSING,
         },
     )
-    ring_platform_full_air_nearby = RewTerm(
-        func=mdp.ring_platform_full_air_nearby,
-        weight=MISSING,
-        params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_foot"),
-            "ring_sub_terrain_name": MISSING,
-            "contact_force_threshold": MISSING,
-            "ring_margin_m": MISSING,
-            "asset_cfg": SceneEntityCfg("robot"),
-        },
-    )
     path_stand_still_joint_deviation_l1 = RewTerm(
         func=mdp.path_stand_still_joint_deviation_l1,
         weight=MISSING,
@@ -206,6 +195,15 @@ class UnitreeGo2PathLeapCommandsCfg(BaseCommandsCfg):
         gap_jump_amp_clamp_m=(0.08, 0.30),
         gap_jump_sigma_scale=1.0,
         gap_jump_sigma_clamp_s=(0.12, 0.5),
+        ring_event_enabled=True,
+        ring_detect_height_min_m=0.03,
+        ring_detect_width_range_m=(0.05, 0.60),
+        ring_return_tol_m=0.02,
+        ring_jump_amp_scale=1.0,
+        ring_jump_amp_bias_m=0.02,
+        ring_jump_amp_clamp_m=(0.06, 0.25),
+        ring_jump_sigma_scale=1.0,
+        ring_jump_sigma_clamp_s=(0.10, 0.40),
         terrain_follow_smoothing_enabled=True,
         terrain_follow_smoothing_passes=2,
         terrain_follow_kernel=(0.15, 0.7, 0.15),
@@ -251,7 +249,7 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.sim.physics_material = self.scene.terrain.physics_material
 
         # Rewards (aligned with GapJump).
-        self.rewards.path_progress.weight = 10.0
+        self.rewards.path_progress.weight = 5.0
         self.rewards.path_progress.params["delta_s_scale"] = 0.1
 
         self.rewards.track_path_xy_exp.weight = 1.0
@@ -279,10 +277,6 @@ class UnitreeGo2PathLeapEnvCfg(LocomotionPathEnvCfg):
         self.rewards.jump_flight_full_air.params["contact_force_threshold"] = 1.0
         self.rewards.jump_flight_full_air.params["amp_min"] = 0.03
         self.rewards.jump_flight_full_air.params["phase_beta"] = 1.0
-        self.rewards.ring_platform_full_air_nearby.weight = 8.0
-        self.rewards.ring_platform_full_air_nearby.params["ring_sub_terrain_name"] = "ring_platform"
-        self.rewards.ring_platform_full_air_nearby.params["contact_force_threshold"] = 1.0
-        self.rewards.ring_platform_full_air_nearby.params["ring_margin_m"] = 0.05
         self.rewards.path_stand_still_joint_deviation_l1.weight = -0.1
         self.rewards.path_stand_still_joint_deviation_l1.params["ref_speed_max"] = 0.06
         self.rewards.joint_pos_limits.weight = 0.0

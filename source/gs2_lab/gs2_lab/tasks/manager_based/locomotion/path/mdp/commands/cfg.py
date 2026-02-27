@@ -59,35 +59,12 @@ class WaypointWindowBaseCommandCfg(CommandTermCfg):
 
 
 @configclass
-class WaypointWindowRandomJumpCommandCfg(WaypointWindowBaseCommandCfg):
-    """Random jump/dip waypoint command cfg."""
+class WaypointWindowCommandCfg(WaypointWindowBaseCommandCfg):
+    """Fixed-height waypoint command cfg."""
 
     class_type: type = MISSING
 
     path_base_height_range: tuple[float, float] = MISSING
-    num_jumps: int = MISSING
-    num_dips: int = MISSING
-    jump_amplitude_range_m: tuple[float, float] = MISSING
-    dip_amplitude_range_m: tuple[float, float] = MISSING
-    event_sigma_s_range: tuple[float, float] = MISSING
-    event_time_range_s: tuple[float, float] = MISSING
-    event_jitter_ratio: float = 0.4
-
-
-@configclass
-class WaypointWindowGapAdaptiveCommandCfg(WaypointWindowBaseCommandCfg):
-    """Gap-adaptive waypoint command cfg."""
-
-    class_type: type = MISSING
-
-    terrain_nominal_clearance_range_m: tuple[float, float] = (0.30, 0.34)
-    gap_min_width_m: float = 0.10
-    gap_event_time_margin_s: float = 0.25
-    gap_jump_amp_scale: float = 0.70
-    gap_jump_amp_bias_m: float = 0.02
-    gap_jump_amp_clamp_m: tuple[float, float] = (0.08, 0.30)
-    gap_jump_sigma_scale: float = 0.45
-    gap_jump_sigma_clamp_s: tuple[float, float] = (0.12, 0.35)
 
 
 @configclass

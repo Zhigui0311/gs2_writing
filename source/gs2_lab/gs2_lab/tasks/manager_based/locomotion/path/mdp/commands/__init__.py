@@ -8,21 +8,17 @@
 from .base import WaypointWindowBaseCommand
 from .cfg import (
     WaypointWindowBaseCommandCfg,
-    WaypointWindowGapAdaptiveCommandCfg,
-    WaypointWindowRandomJumpCommandCfg,
+    WaypointWindowCommandCfg,
     WaypointWindowTerrainAdaptiveCommandCfg,
 )
-from .gap_adaptive import WaypointWindowGapAdaptiveCommand
-from .random_jump import WaypointWindowRandomJumpCommand
 from .terrain_adaptive import WaypointWindowTerrainAdaptiveCommand
+from .waypoint import WaypointWindowCommand
 
 __all__ = [
     "WaypointWindowBaseCommand",
     "WaypointWindowBaseCommandCfg",
-    "WaypointWindowRandomJumpCommand",
-    "WaypointWindowRandomJumpCommandCfg",
-    "WaypointWindowGapAdaptiveCommand",
-    "WaypointWindowGapAdaptiveCommandCfg",
+    "WaypointWindowCommand",
+    "WaypointWindowCommandCfg",
     "WaypointWindowTerrainAdaptiveCommand",
     "WaypointWindowTerrainAdaptiveCommandCfg",
 ]

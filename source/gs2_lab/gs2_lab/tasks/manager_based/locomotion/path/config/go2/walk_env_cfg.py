@@ -174,12 +174,6 @@ class UnitreeGo2PathWalkEnvCfg(LocomotionPathEnvCfg):
         self.commands.waypoint_window.yaw_rate_max_rad_s = 1.2
 
         self.commands.waypoint_window.path_base_height_range = (0.28, 0.34)
-        self.commands.waypoint_window.num_jumps = 0
-        self.commands.waypoint_window.num_dips = 0
-        self.commands.waypoint_window.jump_amplitude_range_m = (0.10, 0.18)
-        self.commands.waypoint_window.dip_amplitude_range_m = (0.05, 0.12)
-        self.commands.waypoint_window.event_sigma_s_range = (0.15, 0.35)
-        self.commands.waypoint_window.event_time_range_s = (2.0, 6.0)
         self.commands.waypoint_window.degenerate_eps = 1.0e-4
         self.commands.waypoint_window.debug_path_points = 32
         self.commands.waypoint_window.debug_vis_env_limit = 64

@@ -256,3 +256,65 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathTerrainAdaptivePPORunnerWithSymmetryCfg",
     },
 )
+
+# Leap task IDs.
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-Debug-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg_DEBUG",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerCfg",
+    },
+)
+
+# Leap symmetry task IDs.
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-Symmetry-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerWithSymmetryCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-Symmetry-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerWithSymmetryCfg",
+    },
+)
+
+gym.register(
+    id="Gs2-Path-Leap-Unitree-Go2-Symmetry-Debug-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.leap_env_cfg:UnitreeGo2PathLeapEnvCfg_DEBUG",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:UnitreeGo2PathLeapPPORunnerWithSymmetryCfg",
+    },
+)
